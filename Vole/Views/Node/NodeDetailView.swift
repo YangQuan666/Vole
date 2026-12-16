@@ -18,6 +18,9 @@ struct NodeDetailView: View {
     @State private var isNodeLoading = false
     @State private var isTopicLoading = false
     @State private var nodeLoadFailed = false
+    @State private var showProfile = false
+    @State private var showCreateTopic = false
+    @State private var createdTopicID: Int?
 
     @ObservedObject private var userManager = UserManager.shared
     @ObservedObject private var blockManager = BlockManager.shared
@@ -171,24 +174,41 @@ struct NodeDetailView: View {
         }
         .toolbar {
             ToolbarItem {
-                if let node {
-                    Button {
-                        favoriteNodeManager.toggleFavorite(node)
-                    } label: {
-                        Image(
-                            systemName: favoriteNodeManager.isFavorite(node)
-                                ? "checkmark"
-                                : "plus"
-                        )
+                Button {
+                    if userManager.token?.token?.isEmpty == false {
+                        showCreateTopic = true
+                    } else {
+                        showProfile = true
                     }
+                } label: {
+                    Image(systemName: "square.and.pencil")
                 }
+                .accessibilityLabel("创建主题")
             }
             if #available(iOS 26, *) {
                 ToolbarSpacer(.fixed)
             }
             ToolbarItem {
                 Menu {
+                    if let node {
+                        Button {
+                            favoriteNodeManager.toggleFavorite(node)
+                        } label: {
+                            Label(
+                                favoriteNodeManager.isFavorite(node)
+                                    ? "取消收藏节点"
+                                    : "收藏节点",
+                                systemImage: favoriteNodeManager.isFavorite(node)
+                                    ? "checkmark"
+                                    : "plus"
+                            )
+                        }
+                    }
+
                     if let shareURL = node?.url, !shareURL.isEmpty {
+                        if node != nil {
+                            Divider()
+                        }
                         ShareLink(item: shareURL) {
                             Label("分享", systemImage: "square.and.arrow.up")
                         }
@@ -205,6 +225,24 @@ struct NodeDetailView: View {
                     Image(systemName: "ellipsis.circle")
                 }
             }
+        }
+        .sheet(isPresented: $showProfile) {
+            ProfileView()
+        }
+        .sheet(isPresented: $showCreateTopic, onDismiss: {
+            if let createdTopicID {
+                path.append(Route.topicId(createdTopicID))
+                self.createdTopicID = nil
+            }
+        }) {
+            NavigationStack {
+                CreateTopicView(initialNodeName: node?.name) { topic in
+                    createdTopicID = topic.id
+                    showCreateTopic = false
+                }
+            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
         }
     }
 

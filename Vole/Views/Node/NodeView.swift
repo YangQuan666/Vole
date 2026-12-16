@@ -17,7 +17,6 @@ struct NodeView: View {
     @ObservedObject private var userManager = UserManager.shared
     @EnvironmentObject var navManager: NavigationManager
 
-    private let cardWidth: CGFloat = 320
     private let maxRows = 3
 
     var body: some View {
@@ -28,7 +27,7 @@ struct NodeView: View {
                     NodeLoadingStateView()
                 } else {
                     ScrollView(.vertical) {
-                        LazyVStack(alignment: .leading, spacing: 24) {
+                        LazyVStack(alignment: .leading, spacing: 20) {
                             favoriteNodesSection
 
                             // 分组内容
@@ -40,6 +39,7 @@ struct NodeView: View {
                     }
                 }
             }
+            .background(Color(.systemGroupedBackground))
 
             .navigationTitle("节点")
             .modifier(HomeTitleDisplayModeModifier())
@@ -116,37 +116,25 @@ struct NodeView: View {
     }
 
     // 单独抽出 group section，减少 body 复杂度
-    @ViewBuilder
     private func groupSection(_ group: NodeGroup) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            NavigationLink(value: Route.moreNode(group)) {
-                HStack {
-                    Text(group.root.title ?? "")
-                        .font(.title3.bold())
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(.secondary)
-                    Spacer()
-                }
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
+        let limitedNodes = Array(group.nodes.prefix(15))
+        let columns = stride(
+            from: 0,
+            to: limitedNodes.count,
+            by: maxRows
+        ).map {
+            Array(limitedNodes[$0..<min($0 + maxRows, limitedNodes.count)])
+        }
+
+        return VStack(alignment: .leading, spacing: 10) {
+            sectionHeader(
+                title: group.root.title ?? group.root.name,
+                count: group.nodes.count,
+                route: .moreNode(group)
+            )
 
             ScrollView(.horizontal, showsIndicators: false) {
-                LazyHStack(spacing: 16) {
-                    let limitedNodes = Array(group.nodes.prefix(15))
-                    let columns = stride(
-                        from: 0,
-                        to: limitedNodes.count,
-                        by: maxRows
-                    ).map {
-                        Array(
-                            limitedNodes[
-                                $0..<min($0 + maxRows, limitedNodes.count)
-                            ]
-                        )
-                    }
-
+                LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(columns.indices, id: \.self) { i in
                         LazyVStack(spacing: 0) {
                             ForEach(columns[i].indices, id: \.self) { j in
@@ -155,44 +143,82 @@ struct NodeView: View {
                                     navManager.nodePath.append(Route.node(node))
                                 } label: {
                                     NodeRowView(node: node)
-                                        .frame(width: cardWidth)
-                                        .padding()
+                                        .padding(.vertical, 10)
+                                        .padding(.horizontal, 8)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
                                 .buttonStyle(.plain)
 
                                 if j < columns[i].count - 1 {
-                                    Divider().padding(.leading, 60)
+                                    Divider()
+                                        .padding(.leading, 64)
+                                        .padding(.trailing, 8)
                                 }
                             }
                         }
-                        .frame(width: cardWidth)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .fill(Color(.secondarySystemGroupedBackground))
+                        }
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(Color.primary.opacity(0.05), lineWidth: 0.5)
+                        }
+                        .containerRelativeFrame(.horizontal) { width, _ in
+                            min(width * 0.88, 420)
+                        }
                     }
                 }
                 .scrollTargetLayout()
             }
-            .safeAreaPadding(.horizontal, 16)
+            .safeAreaPadding(.horizontal, 8)
             .scrollTargetBehavior(.viewAligned)
         }
+    }
+
+    private func sectionHeader(
+        title: String,
+        count: Int,
+        route: Route
+    ) -> some View {
+        NavigationLink(value: route) {
+            HStack(spacing: 8) {
+                Text(title)
+                    .font(.headline.weight(.semibold))
+                    .foregroundStyle(.primary)
+
+                Text("\(count)")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.tertiary)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        Color.secondary.opacity(0.10),
+                        in: Capsule()
+                    )
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 16)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     @ViewBuilder
     private var favoriteNodesSection: some View {
         if !favoriteNodeManager.favoriteNodes.isEmpty {
-            VStack(alignment: .leading, spacing: 12) {
-                NavigationLink(value: Route.moreNode(favoriteNodeGroup)) {
-                    HStack {
-                        Text("收藏")
-                            .font(.title3.bold())
-
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 17, weight: .semibold))
-                            .foregroundStyle(.secondary)
-
-                        Spacer()
-                    }
-                }
-                .buttonStyle(.plain)
-                .padding(.horizontal)
+            VStack(alignment: .leading, spacing: 10) {
+                sectionHeader(
+                    title: "收藏",
+                    count: favoriteNodeManager.favoriteNodes.count,
+                    route: .moreNode(favoriteNodeGroup)
+                )
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(spacing: 14) {

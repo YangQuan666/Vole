@@ -66,7 +66,7 @@ struct CreateTopicView: View {
     @Environment(\.dismiss) private var dismiss
     @ObservedObject private var nodeManager = NodeManager.shared
 
-    @State private var selectedNodeName = ""
+    @State private var selectedNodeName: String
     @State private var title = ""
     @State private var content = ""
     @State private var attachments: [ComposerImageAttachment] = []
@@ -78,6 +78,14 @@ struct CreateTopicView: View {
     @State private var showPendingImagesConfirmation = false
 
     let onCreated: (Topic) -> Void
+
+    init(
+        initialNodeName: String? = nil,
+        onCreated: @escaping (Topic) -> Void
+    ) {
+        _selectedNodeName = State(initialValue: initialNodeName ?? "")
+        self.onCreated = onCreated
+    }
 
     private var selectedNode: Node? {
         nodeManager.nodes.first { $0.name == selectedNodeName }
