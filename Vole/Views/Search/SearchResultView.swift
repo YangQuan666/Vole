@@ -113,6 +113,7 @@ struct SearchResultView: View {
         results.filter {
             !blockManager.blockedTopicIds.contains($0.source.id)
                 && !blockManager.isBlocked($0.source.member)
+                && !blockManager.isNodeBlocked(id: $0.source.node)
         }
     }
 

@@ -20,6 +20,7 @@ struct NodeDetailView: View {
     @State private var nodeLoadFailed = false
     @State private var showProfile = false
     @State private var showCreateTopic = false
+    @State private var showBlockNodeAlert = false
     @State private var createdTopicID: Int?
 
     @ObservedObject private var userManager = UserManager.shared
@@ -57,7 +58,7 @@ struct NodeDetailView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
-                    if !topics.isEmpty {
+                    if !blockManager.visible(topics).isEmpty {
                         ForEach(blockManager.visible(topics)) { topic in
                             TopicRow(topic: topic) {
                                 if userManager.token != nil {
@@ -82,6 +83,23 @@ struct NodeDetailView: View {
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
                         }
+                    } else if blockManager.isNodeBlocked(node) {
+                        topicsStateRow(
+                            systemImage: "eye.slash",
+                            title: "节点已屏蔽",
+                            message: "取消屏蔽后即可继续查看这个节点的话题。",
+                            isLoading: false
+                        )
+                        .listRowInsets(
+                            EdgeInsets(
+                                top: 0,
+                                leading: 16,
+                                bottom: 0,
+                                trailing: 16
+                            )
+                        )
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                     } else if isTopicLoading {
                         topicsStateRow(
                             systemImage: "doc.text",
@@ -199,9 +217,23 @@ struct NodeDetailView: View {
                                     ? "取消收藏节点"
                                     : "收藏节点",
                                 systemImage: favoriteNodeManager.isFavorite(node)
-                                    ? "checkmark"
-                                    : "plus"
+                                    ? "star.fill"
+                                    : "star"
                             )
+                        }
+
+                        if blockManager.isNodeBlocked(node) {
+                            Button {
+                                blockManager.unblockNode(node)
+                            } label: {
+                                Label("取消屏蔽节点", systemImage: "eye")
+                            }
+                        } else {
+                            Button(role: .destructive) {
+                                showBlockNodeAlert = true
+                            } label: {
+                                Label("屏蔽节点", systemImage: "eye.slash")
+                            }
                         }
                     }
 
@@ -243,6 +275,16 @@ struct NodeDetailView: View {
             }
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
+        }
+        .alert("确定要屏蔽该节点吗？", isPresented: $showBlockNodeAlert) {
+            Button("屏蔽节点", role: .destructive) {
+                if let node {
+                    blockManager.blockNode(node)
+                }
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("屏蔽后，这个节点下的话题会从支持屏蔽的主题列表中隐藏。")
         }
     }
 

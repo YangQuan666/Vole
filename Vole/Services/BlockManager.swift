@@ -13,8 +13,12 @@ class BlockManager: ObservableObject {
 
     @Published private(set) var blockedUsernames: Set<String> = []
     @Published private(set) var blockedTopicIds: Set<Int> = []
+    @Published private(set) var blockedNodeNames: Set<String> = []
+    @Published private(set) var blockedNodeIds: Set<Int> = []
     private let storageKey = "app_blocked_usernames"
     private let topicStorageKey = "app_blocked_topic_ids"
+    private let nodeStorageKey = "app_blocked_node_names"
+    private let nodeIDStorageKey = "app_blocked_node_ids"
 
     private init() {
         if let saved = UserDefaults.standard.stringArray(forKey: storageKey) {
@@ -22,6 +26,12 @@ class BlockManager: ObservableObject {
         }
         if let saved = UserDefaults.standard.array(forKey: topicStorageKey) as? [Int] {
             blockedTopicIds = Set(saved)
+        }
+        if let saved = UserDefaults.standard.stringArray(forKey: nodeStorageKey) {
+            blockedNodeNames = Set(saved)
+        }
+        if let saved = UserDefaults.standard.array(forKey: nodeIDStorageKey) as? [Int] {
+            blockedNodeIds = Set(saved)
         }
     }
 
@@ -42,9 +52,51 @@ class BlockManager: ObservableObject {
         UserDefaults.standard.set(Array(blockedTopicIds), forKey: topicStorageKey)
     }
 
-    /// 被屏蔽的话题，或作者已被屏蔽的话题
+    func blockNode(_ nodeName: String) {
+        blockedNodeNames.insert(nodeName)
+        UserDefaults.standard.set(Array(blockedNodeNames), forKey: nodeStorageKey)
+    }
+
+    func blockNode(_ node: Node) {
+        blockNode(node.name)
+        if let id = node.id {
+            blockedNodeIds.insert(id)
+            UserDefaults.standard.set(Array(blockedNodeIds), forKey: nodeIDStorageKey)
+        }
+    }
+
+    func unblockNode(_ nodeName: String) {
+        blockedNodeNames.remove(nodeName)
+        UserDefaults.standard.set(Array(blockedNodeNames), forKey: nodeStorageKey)
+    }
+
+    func unblockNode(_ node: Node) {
+        unblockNode(node.name)
+        if let id = node.id {
+            blockedNodeIds.remove(id)
+            UserDefaults.standard.set(Array(blockedNodeIds), forKey: nodeIDStorageKey)
+        }
+    }
+
+    func isNodeBlocked(_ node: Node) -> Bool {
+        blockedNodeNames.contains(node.name)
+            || (node.id.map { blockedNodeIds.contains($0) } ?? false)
+    }
+
+    func isNodeBlocked(id: Int) -> Bool {
+        blockedNodeIds.contains(id)
+    }
+
+    /// 话题本身、所属节点或作者被屏蔽时隐藏该话题。
     func isHidden(_ topic: Topic) -> Bool {
         if blockedTopicIds.contains(topic.id) { return true }
+        if let node = topic.node {
+            if blockedNodeNames.contains(node.name)
+                || (node.id.map { blockedNodeIds.contains($0) } ?? false)
+            {
+                return true
+            }
+        }
         if let username = topic.member?.username {
             return blockedUsernames.contains(username)
         }
