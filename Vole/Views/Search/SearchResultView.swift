@@ -5,6 +5,7 @@
 //  Created by 杨权 on 11/23/25.
 //
 
+import Kingfisher
 import SwiftUI
 
 struct SearchResultView: View {
@@ -108,6 +109,18 @@ struct SearchResultView: View {
         !activeTopicFilterLabels.isEmpty
     }
 
+    private var visibleTopicResults: [SoV2exHit] {
+        results.filter {
+            !blockManager.blockedTopicIds.contains($0.source.id)
+                && !blockManager.isBlocked($0.source.member)
+        }
+    }
+
+    private var hasMoreTopicResults: Bool {
+        guard let total = pagingState.totalResults else { return false }
+        return pagingState.currentOffset < total
+    }
+
     private var selectedFilterNode: Node? {
         let nodeName = filterOptions.nodeName.trimmingCharacters(
             in: .whitespacesAndNewlines
@@ -129,12 +142,15 @@ struct SearchResultView: View {
 
     var body: some View {
         List {
-            Section(header: listHeaderView, footer: footerView) {
+            Section(header: categoryPickerView, footer: footerView) {
+                categoryControlsRow
+
                 if isLoading {
                     ProgressView("搜索中…")
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 40)
-                    .listRowSeparator(.hidden)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 40)
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(Color.clear)
                 } else if shouldShowErrorState {
                     errorStateView
                 } else if shouldShowEmptyState {
@@ -145,6 +161,9 @@ struct SearchResultView: View {
                 }
             }
         }
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
         .homeLikeListTopInset()
         .sheet(isPresented: $isNodeFilterPresented) {
             SearchNodeFilterSheet(
@@ -181,172 +200,232 @@ struct SearchResultView: View {
     private func renderSearchResults() -> some View {
         switch selectedCategory {
         case .topic:
-            let visibleResults = results.filter {
-                !blockManager.blockedTopicIds.contains($0.source.id)
-                    && !blockManager.isBlocked($0.source.member)
-            }
-            ForEach(visibleResults) { res in
+            ForEach(visibleTopicResults) { res in
                 SearchRowView(result: res) {
                     path.append(Route.topicId(res.source.id))
                 }
                 .onAppear {
-                    if res.id == visibleResults.last?.id {
+                    if res.id == visibleTopicResults.last?.id {
                         Task { await loadNextPage() }
                     }
                 }
+                .listRowInsets(
+                    EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
 
         case .node:
             ForEach(nodes) { node in
-                NodeRowView(node: node)
-                    .onTapGesture {
-                        path.append(Route.node(node))
-                    }
+                Button {
+                    path.append(Route.node(node))
+                } label: {
+                    NodeRowView(node: node)
+                        .searchResultCardStyle()
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(
+                    EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
 
         case .user:
             ForEach(users) { member in
-                MemberRowView(member: member)
-                    .onTapGesture { path.append(Route.member(member)) }
+                Button {
+                    path.append(Route.member(member))
+                } label: {
+                    SearchMemberRowView(member: member)
+                        .searchResultCardStyle()
+                }
+                .buttonStyle(.plain)
+                .listRowInsets(
+                    EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
             }
         }
     }
 
     private var isCurrentCategoryEmpty: Bool {
         switch selectedCategory {
-        case .topic: return results.isEmpty
+        case .topic: return visibleTopicResults.isEmpty
         case .node: return nodes.isEmpty
         case .user: return users.isEmpty
         }
     }
 
-    private var listHeaderView: some View {
-        VStack(spacing: 12) {
-            Picker("搜索类别", selection: $selectedCategory) {
-                ForEach(SearchCategory.allCases) { category in
-                    Text(category.rawValue).tag(category)
-                }
-            }
-            .pickerStyle(.segmented)
-            .padding(.top, 4)
-
-            HStack {
-                switch selectedCategory {
-                case .topic:
-                    if let total = pagingState.totalResults {
-                        let totalText = total.formattedCount
-                        let displayedText = results.count.formattedCount
-                        Text(
-                            pagingState.currentOffset >= total
-                                && total == results.count
-                                ? "共 \(totalText) 条结果"
-                                : "共 \(totalText) 条结果，已展示 \(displayedText) 条"
-                        )
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    } else if !results.isEmpty {
-                        Text("已展示 \(results.count.formattedCount) 条结果")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                case .node:
-                    if !nodes.isEmpty {
-                        Text("共 \(nodes.count.formattedCount) 个匹配节点")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                case .user:
-                    if !users.isEmpty {
-                        Text("共 \(users.count.formattedCount) 位相关用户")
-                            .font(.footnote)
-                            .foregroundColor(.secondary)
-                    }
-                }
-
-                Spacer()
-            }
-
-            if selectedCategory == .topic {
-                topicFilterBar
+    private var categoryPickerView: some View {
+        Picker("搜索类别", selection: $selectedCategory) {
+            ForEach(SearchCategory.allCases) { category in
+                Text(category.rawValue).tag(category)
             }
         }
-        .padding(.vertical, 8)
+        .pickerStyle(.segmented)
+        .padding(.vertical, 4)
         .textCase(nil)
     }
 
-    private var topicFilterBar: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(SearchTimeRange.allCases) { range in
-                        Button {
-                            setTimeRange(range)
-                        } label: {
-                            if filterOptions.timeRange == range {
-                                Label(range.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(range.rawValue)
-                            }
-                        }
-                    }
-                } label: {
-                    topicFilterChip(
-                        title: filterOptions.timeRange.rawValue,
-                        isActive: filterOptions.timeRange != .all
-                    )
+    @ViewBuilder
+    private var categoryControlsRow: some View {
+        if categorySummaryText != nil || selectedCategory == .topic {
+            VStack(alignment: .leading, spacing: 10) {
+                if let categorySummaryText {
+                    Text(categorySummaryText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
-                Button {
-                    isNodeFilterPresented = true
-                } label: {
-                    topicFilterChip(
-                        title: topicNodeButtonTitle,
-                        isActive: !filterOptions.nodeName.trimmingCharacters(
-                            in: .whitespacesAndNewlines
-                        ).isEmpty
-                    )
-                }
-                .buttonStyle(.plain)
-
-                Menu {
-                    ForEach(SearchSortType.allCases) { type in
-                        Button {
-                            setSortType(type)
-                        } label: {
-                            if filterOptions.sortType == type {
-                                Label(type.rawValue, systemImage: "checkmark")
-                            } else {
-                                Text(type.rawValue)
-                            }
-                        }
-                    }
-                } label: {
-                    topicFilterChip(
-                        title: filterOptions.sortType.rawValue,
-                        isActive: filterOptions.sortType != .weight
-                    )
+                if selectedCategory == .topic {
+                    topicFilterBar
                 }
             }
+            .padding(.vertical, 4)
+            .listRowInsets(
+                EdgeInsets(top: 2, leading: 12, bottom: 6, trailing: 12)
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
     }
 
-    private func topicFilterChip(title: String, isActive: Bool) -> some View {
-        HStack(spacing: 6) {
-            Text(title)
-                .lineLimit(1)
-            Image(systemName: "chevron.down")
-                .font(.caption2)
+    private var categorySummaryText: String? {
+        switch selectedCategory {
+        case .topic:
+            if let total = pagingState.totalResults {
+                let totalText = total.formattedCount
+                let displayedText = visibleTopicResults.count.formattedCount
+                return pagingState.currentOffset >= total
+                    && total == visibleTopicResults.count
+                    ? "共 \(totalText) 条结果"
+                    : "共 \(totalText) 条结果，已展示 \(displayedText) 条"
+            }
+
+            if !visibleTopicResults.isEmpty {
+                return "已展示 \(visibleTopicResults.count.formattedCount) 条结果"
+            }
+
+            return nil
+        case .node:
+            guard !nodes.isEmpty else { return nil }
+            return "共 \(nodes.count.formattedCount) 个匹配节点"
+        case .user:
+            guard !users.isEmpty else { return nil }
+            return "共 \(users.count.formattedCount) 位相关用户"
         }
-        .font(.caption)
-        .foregroundColor(isActive ? .accentColor : .secondary)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
-        .background(
-            Capsule().fill(
-                isActive ? Color.accentColor.opacity(0.12)
-                    : Color.secondary.opacity(0.12)
-            )
+    }
+
+    private var topicFilterBar: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Picker("时间范围", selection: timeRangeSelection) {
+                    ForEach(SearchTimeRange.allCases) { range in
+                        Text(range.rawValue).tag(range)
+                    }
+                }
+            } label: {
+                filterControlCard(
+                    heading: "时间",
+                    value: filterOptions.timeRange.rawValue,
+                    isActive: filterOptions.timeRange != .all
+                )
+            }
+            .frame(maxWidth: .infinity)
+
+            Button {
+                isNodeFilterPresented = true
+            } label: {
+                filterControlCard(
+                    heading: "节点",
+                    value: filterOptions.nodeName.isEmpty
+                        ? "全部"
+                        : topicNodeButtonTitle,
+                    isActive: !filterOptions.nodeName.trimmingCharacters(
+                        in: .whitespacesAndNewlines
+                    ).isEmpty
+                )
+            }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity)
+
+            Menu {
+                Picker("排序方式", selection: sortTypeSelection) {
+                    ForEach(SearchSortType.allCases) { type in
+                        Text(type.rawValue).tag(type)
+                    }
+                }
+            } label: {
+                filterControlCard(
+                    heading: "排序",
+                    value: filterOptions.sortType.rawValue,
+                    isActive: filterOptions.sortType != .weight
+                )
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, alignment: .center)
+    }
+
+    private var timeRangeSelection: Binding<SearchTimeRange> {
+        Binding(
+            get: { filterOptions.timeRange },
+            set: { setTimeRange($0) }
         )
+    }
+
+    private var sortTypeSelection: Binding<SearchSortType> {
+        Binding(
+            get: { filterOptions.sortType },
+            set: { setSortType($0) }
+        )
+    }
+
+    private func filterControlCard(
+        heading: String,
+        value: String,
+        isActive: Bool
+    ) -> some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(heading)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+
+                Text(value)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(isActive ? Color.accentColor : Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+
+            Spacer(minLength: 0)
+
+            Image(systemName: "chevron.down")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.tertiary)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(
+                    isActive
+                        ? Color.accentColor.opacity(0.09)
+                        : Color(.secondarySystemGroupedBackground)
+                )
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
@@ -373,10 +452,10 @@ struct SearchResultView: View {
                 }
             } else if let total = pagingState.totalResults, !results.isEmpty {
                 if pagingState.currentOffset >= total {
-                    footerText("已加载全部 \(results.count.formattedCount) 条结果")
-                } else {
+                    footerText("已加载全部 \(visibleTopicResults.count.formattedCount) 条结果")
+                } else if !visibleTopicResults.isEmpty {
                     footerText(
-                        "上滑加载更多 (共 \(total.formattedCount) 条，已展示 \(results.count.formattedCount) 条)"
+                        "上滑加载更多 (共 \(total.formattedCount) 条，已展示 \(visibleTopicResults.count.formattedCount) 条)"
                     )
                 }
             }
@@ -400,11 +479,25 @@ struct SearchResultView: View {
                     ? "person.slash" : "magnifyingglass"
             )
         } description: {
-            Text(emptyStateDescription)
+            Text(
+                selectedCategory == .topic
+                    && !results.isEmpty
+                    && visibleTopicResults.isEmpty
+                    ? "当前已加载的话题都被屏蔽设置隐藏了。"
+                    : emptyStateDescription
+            )
         } actions: {
-            if selectedCategory == .topic && hasVisibleTopicFilters {
-                Button("清除所有筛选", systemImage: "line.3.horizontal.decrease.circle") {
-                    resetFilters()
+            if selectedCategory == .topic {
+                if hasVisibleTopicFilters {
+                    Button("清除所有筛选", systemImage: "line.3.horizontal.decrease.circle") {
+                        resetFilters()
+                    }
+                }
+
+                if !results.isEmpty && hasMoreTopicResults && !isPagingLoading {
+                    Button("继续查找", systemImage: "arrow.down") {
+                        Task { await loadNextPage() }
+                    }
                 }
             }
         }
@@ -414,7 +507,10 @@ struct SearchResultView: View {
 
     private var emptyStateTitle: String {
         switch selectedCategory {
-        case .topic: return "没有找到相关话题"
+        case .topic:
+            return !results.isEmpty && visibleTopicResults.isEmpty
+                ? "没有可显示的话题"
+                : "没有找到相关话题"
         case .node: return "没有找到匹配的节点"
         case .user: return "没有找到匹配的用户"
         }
@@ -439,7 +535,11 @@ struct SearchResultView: View {
     }
 
     private func resetFilters() {
-        filterOptions = SearchFilterOptions()
+        filterOptions = SearchFilterOptions(
+            timeRange: .all,
+            nodeName: "",
+            sortType: .weight
+        )
         applyTopicFilters()
     }
 
@@ -626,6 +726,82 @@ struct SearchResultView: View {
         case .user:
             userLoadState = state
         }
+    }
+}
+
+private struct SearchMemberRowView: View {
+    let member: Member
+
+    private var avatarURL: URL? {
+        guard let avatarPath = member.getHighestQualityAvatar() else {
+            return nil
+        }
+
+        if avatarPath.hasPrefix("//") {
+            return URL(string: "https:\(avatarPath)")
+        }
+
+        return SiteConfiguration.makeSiteURL(from: avatarPath)
+    }
+
+    private var subtitle: String? {
+        let memberNumber = member.id.map { "第 \($0.formatted()) 位会员" }
+        let tagline = member.tagline?.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+
+        var parts: [String] = []
+        if let memberNumber {
+            parts.append(memberNumber)
+        }
+        if let tagline, !tagline.isEmpty {
+            parts.append(tagline)
+        }
+
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Group {
+                if let avatarURL {
+                    KFImage(avatarURL)
+                        .placeholder {
+                            Circle()
+                                .fill(Color.secondary.opacity(0.15))
+                        }
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Circle()
+                        .fill(Color.secondary.opacity(0.15))
+                        .overlay {
+                            Image(systemName: "person.fill")
+                                .foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(Circle())
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(member.username)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+
+                if let subtitle {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
     }
 }
 

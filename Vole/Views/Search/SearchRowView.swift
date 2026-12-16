@@ -19,14 +19,14 @@ struct SearchRowView: View {
     let onTap: () -> Void
 
     @StateObject private var nodeManager = NodeManager.shared
-
-    private var topicURL: String? {
-        SiteConfiguration.makeSiteURL(from: "/t/\(result.source.id)")?
-            .absoluteString
-    }
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var nodeTitle: String {
         nodeManager.getNode(result.source.node)?.title ?? "\(result.source.node)"
+    }
+
+    private var createdDate: Date? {
+        DateConverter.date(isoDateString: result.source.created)
     }
 
     private var highlightSnippet: String? {
@@ -36,86 +36,140 @@ struct SearchRowView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                if let avatarURL = result.source.memberAvatar {
-                    avatarView(avatarURL)
-                }
+        Button(action: onTap) {
+            HStack(alignment: .top, spacing: 12) {
+                topicAvatar
 
-                Text(result.source.member)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .bold()
+                VStack(alignment: .leading, spacing: 7) {
+                    topicMetaLine
 
-                Spacer()
-
-                Text(nodeTitle)
-                    .font(.callout)
-                    .foregroundColor(.accentColor)
-                    .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(
-                        RoundedRectangle(
-                            cornerRadius: 8,
-                            style: .continuous
-                        )
-                        .fill(Color.accentColor.opacity(0.15))
+                    highlightedText(
+                        from: result.highlight?.title?.first,
+                        fallback: result.source.title,
+                        font: .headline.weight(.semibold),
+                        defaultColor: .primary
                     )
-            }
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
 
-            highlightedText(
-                from: result.highlight?.title?.first,
-                fallback: result.source.title,
-                font: .headline,
-                defaultColor: .primary
-            )
-            .lineLimit(2)
+                    if let summary = highlightSnippet ?? nonemptyContent {
+                        highlightedText(
+                            from: highlightSnippet,
+                            fallback: summary,
+                            font: .subheadline,
+                            defaultColor: .secondary
+                        )
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    }
 
-            highlightedText(
-                from: highlightSnippet,
-                fallback: result.source.content,
-                font: .body,
-                defaultColor: .secondary
-            )
-            .lineLimit(3)
-
-            HStack {
-                if let created = DateConverter.date(
-                    isoDateString: result.source.created
-                ) {
-                    RelativeTimeText(date: created)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    if result.source.replies > 0 {
+                        topicFooter
+                            .padding(.top, 1)
+                    }
                 }
-
-                Spacer()
-
-                topicMetric(result.source.replies, systemImage: "ellipsis.bubble")
             }
+            .searchResultCardStyle()
         }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            onTap()
+        .buttonStyle(.plain)
+    }
+
+    private var nonemptyContent: String? {
+        let content = result.source.content.trimmingCharacters(
+            in: .whitespacesAndNewlines
+        )
+        return content.isEmpty ? nil : content
+    }
+
+    @ViewBuilder
+    private var topicAvatar: some View {
+        if let avatarURL = result.source.memberAvatar,
+            let url = makeAvatarURL(from: avatarURL)
+        {
+            KFImage(url)
+                .placeholder {
+                    Circle()
+                        .fill(Color.gray.opacity(0.18))
+                }
+                .resizable()
+                .scaledToFill()
+                .frame(width: 34, height: 34)
+                .clipShape(Circle())
+        } else {
+            Circle()
+                .fill(Color.accentColor.opacity(0.14))
+                .frame(width: 34, height: 34)
+                .overlay {
+                    Image(systemName: "person.fill")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(Color.accentColor)
+                }
         }
     }
 
     @ViewBuilder
-    private func avatarView(_ avatarURL: String) -> some View {
-        if let url = URL(string: avatarURL) {
-            KFImage(url)
-                .placeholder {
-                    Color.gray
-                }
-                .resizable()
-                .scaledToFill()
-                .frame(width: 24, height: 24)
-                .clipShape(Circle())
+    private var topicMetaLine: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 6) {
+                authorAndTime
+                nodeLabel
+            }
         } else {
-            Circle()
-                .fill(Color.gray)
-                .frame(width: 24, height: 24)
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                authorAndTime
+                    .layoutPriority(1)
+
+                Spacer(minLength: 8)
+                nodeLabel
+            }
         }
+    }
+
+    private var authorAndTime: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(result.source.member)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+
+            if let createdDate {
+                Text("·")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+
+                RelativeTimeText(date: createdDate)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+            }
+        }
+    }
+
+    private var nodeLabel: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "square.stack.3d.up")
+                .font(.caption2)
+                .foregroundStyle(.tertiary)
+
+            Text(nodeTitle)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
+    }
+
+    private var topicFooter: some View {
+        HStack {
+            Spacer(minLength: 8)
+            topicMetric(result.source.replies, systemImage: "bubble.left")
+        }
+    }
+
+    private func makeAvatarURL(from path: String) -> URL? {
+        if path.hasPrefix("//") {
+            return URL(string: "https:\(path)")
+        }
+        return URL(string: path) ?? SiteConfiguration.makeSiteURL(from: path)
     }
 
     private func topicMetric(
@@ -129,7 +183,7 @@ struct SearchRowView: View {
             Text(value.formattedCount)
                 .foregroundStyle(.secondary)
         }
-        .font(.subheadline)
+        .font(.caption.weight(.medium))
     }
 
     private func highlightedText(
@@ -237,6 +291,33 @@ struct SearchRowView: View {
         } catch {
             return html
         }
+    }
+}
+
+struct SearchResultCardStyle: ViewModifier {
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .background(
+                cardShape.fill(Color(.secondarySystemGroupedBackground))
+            )
+            .overlay {
+                cardShape
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+            }
+            .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
+            .contentShape(cardShape)
+    }
+}
+
+extension View {
+    func searchResultCardStyle() -> some View {
+        modifier(SearchResultCardStyle())
     }
 }
 

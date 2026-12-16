@@ -23,7 +23,7 @@ struct SearchView: View {
         NavigationStack(path: $navManager.searchPath) {
             VStack(spacing: 0) {
                 if submittedQuery.isEmpty {
-                    if history.keywords.isEmpty && searchText.isEmpty {
+                    if history.keywords.isEmpty {
                         emptyStateView
                     } else {
                         SearchHistoryView(
@@ -74,12 +74,26 @@ struct SearchView: View {
     // MARK: - Subviews & Helpers
 
     private var emptyStateView: some View {
-        VStack {
-            Spacer()
-            Text("请输入关键词进行搜索")
-                .foregroundColor(.secondary)
-            Spacer()
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(.tertiary)
+
+            Text("搜索主题、节点和用户")
+                .font(.headline)
+                .foregroundStyle(.secondary)
+
+            Text(
+                searchText.isEmpty
+                    ? "输入关键词，开始探索 V2EX"
+                    : "点击键盘上的搜索开始查找"
+            )
+            .font(.subheadline)
+            .foregroundStyle(.tertiary)
+            .multilineTextAlignment(.center)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding()
     }
 
     private func handleHistoryTap(keyword: String) {
