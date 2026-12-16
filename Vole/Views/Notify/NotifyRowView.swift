@@ -12,8 +12,6 @@ struct NotifyRowView: View {
     let item: Notification
     let onTap: (Int) -> Void
 
-    private static let rowIconName = "bell.fill"
-
     @ObservedObject private var notifyManager = NotifyManager.shared
 
     private var parsedNotification: ParsedNotification? {
@@ -51,38 +49,18 @@ struct NotifyRowView: View {
         HStack(alignment: .top, spacing: 12) {
             notificationIcon(parsed)
 
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .top, spacing: 10) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        if let title = parsed.topicTitle, !title.isEmpty {
-                            Text(title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                        } else {
-                            Text(parsed.username)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.primary)
-                        }
+            VStack(alignment: .leading, spacing: 8) {
+                Text(parsed.displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
 
-                        HStack(spacing: 8) {
-                            if parsed.topicTitle?.isEmpty == false {
-                                actorLabel(parsed.username)
-                            }
-
-                            kindBadge(parsed)
-                        }
+                HStack(spacing: 8) {
+                    if parsed.topicTitle?.isEmpty == false {
+                        actorLabel(parsed.username)
                     }
 
-                    Spacer(minLength: 8)
-
-                    VStack(alignment: .trailing, spacing: 8) {
-                        if let created = item.created {
-                            RelativeTimeText(timestamp: created)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    kindBadge(parsed)
                 }
 
                 if let payload = parsed.payload, !payload.isEmpty {
@@ -102,38 +80,18 @@ struct NotifyRowView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(cardBackgroundColor(for: parsed))
+        .background(Color(.secondarySystemBackground))
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(cardBorderColor(for: parsed), lineWidth: 1)
+                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
-    private func cardBackgroundColor(for parsed: ParsedNotification) -> some ShapeStyle {
-        if isRead {
-            return AnyShapeStyle(Color(.secondarySystemBackground))
-        }
-        return AnyShapeStyle(parsed.kind.color.opacity(0.08))
-    }
-
-    private func cardBorderColor(for parsed: ParsedNotification) -> Color {
-        if isRead {
-            return Color.primary.opacity(0.05)
-        }
-        return parsed.kind.color.opacity(0.18)
-    }
-
     private func kindBadge(_ parsed: ParsedNotification) -> some View {
-        HStack(spacing: 4) {
-            Image(systemName: parsed.kind.badgeIcon)
-                .font(.caption2.weight(.bold))
-                .imageScale(.small)
-
-            Text(parsed.kind.badgeText)
-                .font(.caption.weight(.semibold))
-        }
+        Text(parsed.kind.badgeText)
+            .font(.caption.weight(.semibold))
             .foregroundStyle(parsed.kind.color)
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -151,8 +109,10 @@ struct NotifyRowView: View {
 
             Text("来自 \(username)")
                 .font(.footnote)
+                .lineLimit(1)
+                .truncationMode(.middle)
         }
-            .foregroundStyle(.secondary)
+        .foregroundStyle(.secondary)
     }
 
     private func notificationIcon(_ parsed: ParsedNotification) -> some View {
@@ -161,9 +121,24 @@ struct NotifyRowView: View {
                 .fill(parsed.kind.color.opacity(isRead ? 0.12 : 0.18))
                 .frame(width: 40, height: 40)
 
-            Image(systemName: Self.rowIconName)
-                .font(.system(size: 16, weight: .semibold))
+            Image(systemName: parsed.kind.badgeIcon)
+                .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(parsed.kind.color)
+        }
+        .overlay(alignment: .topTrailing) {
+            if !isRead {
+                Circle()
+                    .fill(Color.accentColor)
+                    .frame(width: 9, height: 9)
+                    .overlay {
+                        Circle()
+                            .stroke(
+                                Color(.secondarySystemBackground),
+                                lineWidth: 2
+                            )
+                    }
+                    .offset(x: 1, y: -1)
+            }
         }
     }
 
@@ -218,6 +193,11 @@ private struct ParsedNotification {
     let topicTitle: String?
     let topicId: Int?
     let payload: String?
+
+    var displayTitle: String {
+        guard let topicTitle, !topicTitle.isEmpty else { return username }
+        return topicTitle
+    }
 }
 
 enum NotificationKind: Equatable {

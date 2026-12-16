@@ -84,7 +84,7 @@ struct NotifyView: View {
         .accessibilityLabel(
             notificationFilter == .all ? "筛选未读通知" : "显示全部通知"
         )
-        .accessibilityValue(notificationFilter.title)
+        .accessibilityValue(notificationFilter == .all ? "全部" : "未读")
     }
 
     private var filteredNotifications: [Notification] {
@@ -93,6 +93,32 @@ struct NotifyView: View {
             notifyManager.notifications
         case .unread:
             notifyManager.notifications.filter { !notifyManager.isRead($0.id) }
+        }
+    }
+
+    private var notificationSections: [NotificationSection] {
+        let now = Date()
+        let calendar = Calendar.current
+        var groups: [NotificationTimeGroup: [Notification]] = [:]
+        var groupOrder: [NotificationTimeGroup] = []
+
+        for notification in filteredNotifications {
+            let group = NotificationTimeGroup(
+                created: notification.created,
+                now: now,
+                calendar: calendar
+            )
+            if groups[group] == nil {
+                groupOrder.append(group)
+            }
+            groups[group, default: []].append(notification)
+        }
+
+        return groupOrder.map { group in
+            NotificationSection(
+                group: group,
+                notifications: groups[group] ?? []
+            )
         }
     }
 
@@ -119,29 +145,50 @@ struct NotifyView: View {
                     .notificationListRow()
             }
 
-            ForEach(filteredNotifications, id: \.id) { item in
-                NotifyRowView(item: item) { topicId in
-                    navManager.notifyPath.append(Route.topicId(topicId))
-                }
-                .notificationListRow()
-                .onAppear {
-                    if notificationFilter == .all,
-                        item.id == notifyManager.notifications.last?.id
-                    {
-                        Task {
-                            await notifyManager.loadNextPage()
+            ForEach(notificationSections) { section in
+                Text(section.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .listRowInsets(
+                        EdgeInsets(
+                            top: 14,
+                            leading: 16,
+                            bottom: 4,
+                            trailing: 16
+                        )
+                    )
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+
+                ForEach(section.notifications, id: \.id) { item in
+                    NotifyRowView(item: item) { topicId in
+                        navManager.notifyPath.append(Route.topicId(topicId))
+                    }
+                    .notificationListRow()
+                    .onAppear {
+                        if notificationFilter == .all,
+                            item.id == notifyManager.notifications.last?.id
+                        {
+                            Task {
+                                await notifyManager.loadNextPage()
+                            }
                         }
                     }
                 }
             }
 
-            footerView
-                .notificationListRow()
+            if !filteredNotifications.isEmpty || notifyManager.hasNextPage {
+                footerView
+                    .notificationListRow()
+            }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
         .homeLikeListTopInset()
+        .overlay {
+            listStateOverlay
+        }
         .safeAreaInset(edge: .top, spacing: 8) {
             if notifyManager.hasPendingRefresh {
                 pendingRefreshBanner
@@ -150,9 +197,6 @@ struct NotifyView: View {
         }
         .refreshable {
             await notifyManager.refresh()
-        }
-        .overlay {
-            listStateOverlay
         }
         .animation(.snappy, value: notifyManager.hasPendingRefresh)
     }
@@ -197,9 +241,13 @@ struct NotifyView: View {
 
     private var emptyStateView: some View {
         ContentUnavailableView(
-            "还没有通知",
-            systemImage: "bell.badge",
-            description: Text("有人和你互动时，这里会自动更新")
+            notificationFilter.emptyTitle,
+            systemImage: notificationFilter.symbol,
+            description: Text(
+                notificationFilter == .all
+                    ? "有人和你互动时，这里会自动更新"
+                    : "当前没有未读通知"
+            )
         )
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
@@ -237,7 +285,11 @@ struct NotifyView: View {
                 .padding(.vertical, 12)
             }
         } else if notifyManager.totalCount > 0 {
-            Text("已加载全部 \(notifyManager.totalCount) 条通知")
+            Text(
+                notificationFilter == .all
+                    ? "已加载全部 \(notifyManager.totalCount) 条通知"
+                    : "已显示全部未读通知"
+            )
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -285,13 +337,6 @@ private enum NotificationFilter: String {
     case all
     case unread
 
-    var title: String {
-        switch self {
-        case .all: "全部"
-        case .unread: "未读"
-        }
-    }
-
     var emptyTitle: String {
         switch self {
         case .all: "还没有通知"
@@ -303,6 +348,122 @@ private enum NotificationFilter: String {
         switch self {
         case .all: "tray.full"
         case .unread: "envelope.badge"
+        }
+    }
+}
+
+private struct NotificationSection: Identifiable {
+    let group: NotificationTimeGroup
+    let notifications: [Notification]
+
+    var id: NotificationTimeGroup { group }
+    var title: String { group.title }
+}
+
+private enum NotificationTimeGroup: Hashable {
+    case today(NotificationDayPeriod)
+    case yesterday
+    case dayBeforeYesterday
+    case recentWeek
+    case recentMonth
+    case recentHalfYear
+    case year(Int)
+    case undated
+
+    init(created: Int?, now: Date, calendar: Calendar) {
+        guard let created else {
+            self = .undated
+            return
+        }
+
+        let date = Date(timeIntervalSince1970: TimeInterval(created))
+        let startOfToday = calendar.startOfDay(for: now)
+
+        if calendar.isDate(date, inSameDayAs: now) {
+            self = .today(
+                NotificationDayPeriod(
+                    hour: calendar.component(.hour, from: date)
+                )
+            )
+            return
+        }
+
+        if calendar.isDateInYesterday(date) {
+            self = .yesterday
+            return
+        }
+
+        if let dayBefore = calendar.date(
+            byAdding: .day,
+            value: -2,
+            to: startOfToday
+        ), calendar.isDate(date, inSameDayAs: dayBefore) {
+            self = .dayBeforeYesterday
+            return
+        }
+
+        let weekAgo = calendar.date(byAdding: .day, value: -7, to: now) ?? now
+        let monthAgo = calendar.date(byAdding: .month, value: -1, to: now) ?? weekAgo
+        let halfYearAgo = calendar.date(byAdding: .month, value: -6, to: now) ?? monthAgo
+
+        if date >= weekAgo {
+            self = .recentWeek
+        } else if date >= monthAgo {
+            self = .recentMonth
+        } else if date >= halfYearAgo {
+            self = .recentHalfYear
+        } else {
+            self = .year(calendar.component(.year, from: date))
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .today(let period):
+            "今天 \(period.title)"
+        case .yesterday:
+            "昨天"
+        case .dayBeforeYesterday:
+            "前天"
+        case .recentWeek:
+            "近一周"
+        case .recentMonth:
+            "近一个月"
+        case .recentHalfYear:
+            "近半年"
+        case .year(let year):
+            "\(year) 年"
+        case .undated:
+            "日期未知"
+        }
+    }
+}
+
+private enum NotificationDayPeriod: Hashable {
+    case earlyMorning
+    case morning
+    case afternoon
+    case evening
+
+    init(hour: Int) {
+        switch hour {
+        case 0..<6:
+            self = .earlyMorning
+        case 6..<12:
+            self = .morning
+        case 12..<18:
+            self = .afternoon
+        default:
+            self = .evening
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .earlyMorning: "凌晨"
+        case .morning: "上午"
+        case .afternoon: "下午"
+        case .evening: "晚上"
         }
     }
 }
