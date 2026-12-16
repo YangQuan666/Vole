@@ -29,8 +29,11 @@ struct HomeView: View {
 
         NavigationStack(path: $navManager.homePath) {
             HomeFeedPage(
+                collections: collectionManager.collections,
                 topics: feed == .latest ? latestTopics.topics : topicsByFeed[feed],
-                isLoading: feed == .latest ? latestTopics.isLoading : loadingFeeds.contains(feed),
+                isLoading: feed == .latest
+                    ? latestTopics.isLoading
+                    : loadingFeeds.contains(feed),
                 hasMore: feed == .latest && latestTopics.hasMore,
                 loadMoreID: latestTopics.contentVersion,
                 errorMessage: feed == .latest
@@ -53,7 +56,7 @@ struct HomeView: View {
                     openTopic(topic)
                 }
             )
-            .id(feed.id)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .navigationTitle("主页")
             .modifier(HomeTitleDisplayModeModifier())
             .navigationDestination(for: Route.self) { route in
@@ -72,6 +75,11 @@ struct HomeView: View {
                     NodeDetailView(
                         nodeName: nodeName,
                         path: $navManager.homePath
+                    )
+                case .nodeCollect(let collection):
+                    NodeCollectionView(
+                        path: $navManager.homePath,
+                        collection: collection
                     )
                 default:
                     EmptyView()
@@ -286,7 +294,40 @@ struct HomeFeedPicker: View {
     }
 }
 
+private struct HomeNodeCollectionBar: View {
+    let collections: [NodeCollection]
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(spacing: 12) {
+                ForEach(collections) { collection in
+                    NavigationLink(value: Route.nodeCollect(collection)) {
+                        HStack(spacing: 8) {
+                            Image(systemName: collection.systemIcon)
+                                .foregroundStyle(collection.color)
+                            Text(collection.name)
+                                .foregroundStyle(.primary)
+                        }
+                        .padding(.vertical, 8)
+                        .padding(.horizontal, 12)
+                        .background {
+                            Capsule()
+                                .fill(Color.secondary.opacity(0.1))
+                        }
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal)
+            .scrollTargetLayout()
+        }
+        .padding(.vertical, 8)
+    }
+}
+
 private struct HomeFeedPage: View {
+    let collections: [NodeCollection]
     let topics: [Topic]?
     let isLoading: Bool
     let hasMore: Bool
@@ -300,85 +341,108 @@ private struct HomeFeedPage: View {
     @ObservedObject private var blockManager = BlockManager.shared
 
     var body: some View {
-        Group {
-            if let topics, !topics.isEmpty {
-                topicList(topics)
-            } else if topics == nil || isLoading {
-                HomeFeedStateView(
-                    systemImage: "arrow.triangle.2.circlepath",
-                    title: "正在加载主题",
-                    message: "稍等片刻，内容马上回来。",
-                    isLoading: true,
-                    retryAction: nil
-                )
-            } else {
-                let hasError = errorMessage != nil
-                HomeFeedStateView(
-                    systemImage: hasError
-                        ? "wifi.exclamationmark"
-                        : "doc.text.magnifyingglass",
-                    title: hasError ? "加载失败" : "暂时没有内容",
-                    message: errorMessage ?? "当前列表没有加载到主题，可以稍后再试。",
-                    isLoading: false
-                ) {
-                    Task {
-                        await onRetry()
-                    }
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func topicList(_ topics: [Topic]) -> some View {
-        list(topics)
-            .homeLikeListTopInset()
-    }
-
-    private func list(_ topics: [Topic]) -> some View {
         List {
-            ForEach(blockManager.visible(topics)) { topic in
-                TopicRow(topic: topic) {
-                    onSelectTopic(topic)
-                }
-                .listRowInsets(
-                    EdgeInsets(
-                        top: 6,
-                        leading: 12,
-                        bottom: 6,
-                        trailing: 12
-                    )
-                )
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            }
+            collectionBarListRow
 
-            if let errorMessage {
-                VStack(spacing: 8) {
-                    Text(errorMessage)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                    Button("重新加载") {
-                        Task {
-                            await onRetry()
-                        }
-                    }
-                    .disabled(isLoading)
-                }
-                .frame(maxWidth: .infinity)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else if hasMore {
-                HomeFeedLoadMore(contentVersion: loadMoreID, onLoad: onLoadMore)
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
+            if let topics, !topics.isEmpty {
+                topicRows(topics)
+            } else {
+                emptyStateRow
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
+        .homeLikeListTopInset()
         .refreshable {
             await onLoad()
+        }
+    }
+
+    @ViewBuilder
+    private func topicRows(_ topics: [Topic]) -> some View {
+        ForEach(blockManager.visible(topics)) { topic in
+            TopicRow(topic: topic) {
+                onSelectTopic(topic)
+            }
+            .listRowInsets(
+                EdgeInsets(
+                    top: 6,
+                    leading: 12,
+                    bottom: 6,
+                    trailing: 12
+                )
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+
+        if let errorMessage {
+            VStack(spacing: 8) {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("重新加载") {
+                    Task {
+                        await onRetry()
+                    }
+                }
+                .disabled(isLoading)
+            }
+            .frame(maxWidth: .infinity)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        } else if hasMore {
+            HomeFeedLoadMore(contentVersion: loadMoreID, onLoad: onLoadMore)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private var emptyStateRow: some View {
+        let showLoading = topics == nil || isLoading
+        let hasError = errorMessage != nil
+        HomeFeedStateView(
+            systemImage: showLoading
+                ? "arrow.triangle.2.circlepath"
+                : hasError
+                    ? "wifi.exclamationmark"
+                    : "doc.text.magnifyingglass",
+            title: showLoading
+                ? "正在加载主题"
+                : hasError ? "加载失败" : "暂时没有内容",
+            message: showLoading
+                ? "稍等片刻，内容马上回来。"
+                : errorMessage ?? "当前列表没有加载到主题，可以稍后再试。",
+            isLoading: showLoading
+        ) {
+            Task {
+                await onRetry()
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 24)
+        .listRowSeparator(.hidden)
+        .listRowBackground(Color.clear)
+    }
+
+    @ViewBuilder
+    private var collectionBarListRow: some View {
+        if !collections.isEmpty {
+            collectionBar
+                .listRowInsets(
+                    EdgeInsets(top: 10, leading: 0, bottom: 8, trailing: 0)
+                )
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+        }
+    }
+
+    @ViewBuilder
+    private var collectionBar: some View {
+        if !collections.isEmpty {
+            HomeNodeCollectionBar(collections: collections)
         }
     }
 }
@@ -426,7 +490,7 @@ private struct HomeFeedStateView: View {
                 }
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
         .background(Color(.systemGroupedBackground))
     }
 }

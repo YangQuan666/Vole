@@ -9,7 +9,6 @@ import Kingfisher
 import SwiftUI
 
 struct NodeView: View {
-    @StateObject private var collectionManager = NodeCollectionManager.shared
     @StateObject private var favoriteNodeManager = FavoriteNodeManager.shared
     @State private var showProfile = false
     @State private var showCreateTopic = false
@@ -30,39 +29,6 @@ struct NodeView: View {
                 } else {
                     ScrollView(.vertical) {
                         LazyVStack(alignment: .leading, spacing: 24) {
-                            // 分类横向滚动
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                LazyHStack(spacing: 12) {
-                                    ForEach(
-                                        collectionManager.collections,
-                                        id: \.self
-                                    ) {
-                                        collection in
-                                        HStack(spacing: 8) {
-                                            Image(
-                                                systemName: collection
-                                                    .systemIcon
-                                            )
-                                            .foregroundColor(collection.color)
-                                            Text(collection.name)
-                                        }
-                                        .padding(.vertical, 8)
-                                        .padding(.horizontal, 12)
-                                        .background(
-                                            Capsule().fill(
-                                                Color.secondary.opacity(0.1)
-                                            )
-                                        )
-                                        .onTapGesture {
-                                            navManager.nodePath.append(
-                                                Route.nodeCollect(collection)
-                                            )
-                                        }
-                                    }
-                                }
-                                .padding(.horizontal)
-                            }
-
                             favoriteNodesSection
 
                             // 分组内容
