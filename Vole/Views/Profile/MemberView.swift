@@ -10,7 +10,6 @@ import SwiftUI
 
 struct MemberView: View {
     @ObservedObject private var userManager: UserManager = .shared
-    @Environment(\.dismiss) private var dismiss
     @State private var showLogoutConfirmation = false
     var member: Member?
 
@@ -115,19 +114,7 @@ struct MemberView: View {
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        if #available(iOS 26.0, *) {
-                            Image(systemName: "xmark")
-                                .foregroundColor(.primary)
-                        } else {
-                            Image(systemName: "xmark.circle.fill")
-                                .symbolRenderingMode(.hierarchical)
-                                .foregroundStyle(.secondary)
-                                .font(.title)
-                        }
-                    }
+                    ToolbarCloseButton()
                 }
             }
         }

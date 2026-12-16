@@ -14,6 +14,7 @@ struct NodeCollectionView: View {
     @State var collection: NodeCollection
     @State private var topics: [Topic] = []
     @State private var isLoading = true
+    @State private var loadErrorMessage: String?
 
     @StateObject private var nodeManager = NodeManager.shared
     @ObservedObject private var userManager = UserManager.shared
@@ -33,13 +34,35 @@ struct NodeCollectionView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
-            if isLoading {
+            if isLoading && topics.isEmpty {
                 HStack {
                     Spacer()
                     ProgressView("加载中…")
                     Spacer()
                 }
                 .padding(.vertical, 24)
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else if let loadErrorMessage,
+                blockManager.visible(topics).isEmpty
+            {
+                ContentUnavailableView {
+                    Label("主题加载失败", systemImage: "wifi.exclamationmark")
+                } description: {
+                    Text(loadErrorMessage)
+                } actions: {
+                    Button("重新加载", systemImage: "arrow.clockwise") {
+                        Task { await loadTopics() }
+                    }
+                }
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else if blockManager.visible(topics).isEmpty {
+                ContentUnavailableView(
+                    "暂无主题",
+                    systemImage: "text.bubble",
+                    description: Text("这些节点暂时没有可显示的主题。")
+                )
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
             } else {
@@ -59,6 +82,20 @@ struct NodeCollectionView: View {
                             trailing: 12
                         )
                     )
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                }
+
+                if let loadErrorMessage {
+                    ContentUnavailableView {
+                        Label("主题加载失败", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text(loadErrorMessage)
+                    } actions: {
+                        Button("重新加载", systemImage: "arrow.clockwise") {
+                            Task { await loadTopics() }
+                        }
+                    }
                     .listRowSeparator(.hidden)
                     .listRowBackground(Color.clear)
                 }
@@ -163,59 +200,37 @@ struct NodeCollectionView: View {
     // 并发加载所有节点的 topics
     private func loadTopics() async {
         isLoading = true
+        defer { isLoading = false }
+        loadErrorMessage = nil
 
-        await withTaskGroup(of: [Topic].self) { group in
-            for name in collection.nodeNames {
-                group.addTask {
-                    do {
+        do {
+            let sorted = try await withThrowingTaskGroup(of: [Topic].self) { group in
+                for name in collection.nodeNames {
+                    group.addTask {
                         let response = try await V2exAPI().topics(
                             nodeName: name
-                        )
-                        if let topics = response {
-                            return topics.map { t -> Topic in
-                                var t = t
-                                if t.node == nil {
-                                    t.node = Node(
-                                        id: nil,
-                                        name: name,
-                                        title: name,
-                                        url: nil,
-                                        topics: nil,
-                                        footer: nil,
-                                        header: nil,
-                                        headerText: nil,
-                                        titleAlternative: nil,
-                                        avatar: nil,
-                                        avatarMini: nil,
-                                        avatarNormal: nil,
-                                        avatarLarge: nil,
-                                        stars: nil,
-                                        aliases: nil,
-                                        root: nil,
-                                        parentNodeName: nil
-                                    )
-                                }
-                                return t
+                        ) ?? []
+                        return response.map { topic in
+                            var topic = topic
+                            if topic.node == nil {
+                                topic.node = Node.createVirtual(name: name)
                             }
+                            return topic
                         }
-                    } catch {
-                        print("加载失败：\(name)", error)
                     }
-                    return []
                 }
-            }
 
-            var all: [Topic] = []
-            for await list in group {
-                all += list
-            }
+                var all: [Topic] = []
+                for try await list in group {
+                    all += list
+                }
 
-            let sorted = all.sorted { ($0.created ?? 0) > ($1.created ?? 0) }
-
-            await MainActor.run {
-                self.topics = sorted
-                self.isLoading = false
+                return all.sorted { ($0.created ?? 0) > ($1.created ?? 0) }
             }
+            topics = sorted
+        } catch {
+            if error is CancellationError { return }
+            loadErrorMessage = "加载主题失败，请检查网络连接后重试。"
         }
     }
 }

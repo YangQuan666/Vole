@@ -9,6 +9,39 @@ import Kingfisher
 import SwiftUI
 
 struct DetailView: View {
+    private enum TopicLoadFailure {
+        case notFound
+        case requestFailed(String)
+
+        var title: String {
+            switch self {
+            case .notFound: "主题不存在"
+            case .requestFailed: "主题加载失败"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .notFound: "text.page.slash"
+            case .requestFailed: "wifi.exclamationmark"
+            }
+        }
+
+        var message: String {
+            switch self {
+            case .notFound:
+                "该主题可能已被删除，或链接无效。"
+            case .requestFailed(let message):
+                message
+            }
+        }
+
+        var canRetry: Bool {
+            if case .requestFailed = self { return true }
+            return false
+        }
+    }
+
     let topicId: Int?
     @State var topic: Topic?
 
@@ -31,12 +64,11 @@ struct DetailView: View {
     @State private var conversationIndex = ReplyConversationIndex.empty
     @State private var selectedUser: Member?
     @State private var showBlockTopicAlert = false
-    @State private var showBlockUserAlert = false
     @State private var showReportDialog = false
     @State private var showReplyComposer = false
     @State private var showReplyLogin = false
     @State private var replyTarget: Member?
-    @State private var topicLoadErrorMessage: String?
+    @State private var topicLoadFailure: TopicLoadFailure?
     @State private var repliesLoadErrorMessage: String?
     @State private var mentionLookupErrorMessage: String?
     @State private var isSubmittingReport = false
@@ -59,6 +91,8 @@ struct DetailView: View {
     private var isCommentOverlayPresented: Bool {
         selectedConversation != nil || selectedAuthor != nil
     }
+
+    private let commentToolbarAnimation = Animation.easeOut(duration: 0.16)
 
     private var commentRowInsets: EdgeInsets {
         EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16)
@@ -165,11 +199,11 @@ struct DetailView: View {
                         }
                     }
                 }
-            } else if let errorMessage = topicLoadErrorMessage {
-                topicUnavailableView(message: errorMessage)
+            } else if let topicLoadFailure {
+                topicUnavailableView(failure: topicLoadFailure)
             } else if topicId != nil {
                 // 还没有加载到 topic
-                ProgressView("加载中...")
+                ProgressView("主题加载中…")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task {
                         await loadTopic()
@@ -219,11 +253,7 @@ struct DetailView: View {
             }
         }
         .sheet(item: $selectedUser) { member in
-            NavigationStack {
-                memberDetailView(for: member)
-            }
-            .presentationDetents([.medium, .large])
-            .presentationDragIndicator(.visible)
+            MemberProfileSheet(member: member)
         }
         .sheet(isPresented: $showReplyComposer, onDismiss: {
             replyTarget = nil
@@ -251,6 +281,8 @@ struct DetailView: View {
                 blockCurrentTopic()
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("该主题会从支持屏蔽的主题列表中隐藏。")
         }
         .confirmationDialog(
             "选择举报原因",
@@ -322,24 +354,18 @@ struct DetailView: View {
         }
     }
 
-    private func topicUnavailableView(message: String) -> some View {
-        VStack(spacing: 16) {
-            Image(systemName: "text.page.slash")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.quaternary)
-
-            VStack(spacing: 8) {
-                Text("主题不存在")
-                    .font(.headline)
-                    .foregroundColor(.primary)
-
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
+    private func topicUnavailableView(failure: TopicLoadFailure) -> some View {
+        ContentUnavailableView {
+            Label(failure.title, systemImage: failure.systemImage)
+        } description: {
+            Text(failure.message)
+        } actions: {
+            if failure.canRetry {
+                Button("重新加载", systemImage: "arrow.clockwise") {
+                    Task { await loadTopic() }
+                }
             }
         }
-        .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -709,59 +735,32 @@ struct DetailView: View {
     }
 
     private var commentsLoadingRow: some View {
-        HStack(spacing: 10) {
-            ProgressView()
-                .controlSize(.small)
-
-            Text("评论加载中")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
+        ProgressView("评论加载中…")
         .frame(maxWidth: .infinity)
         .padding(.vertical, 18)
     }
 
     private var commentsEmptyRow: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "bubble.left.and.bubble.right")
-                .font(.system(size: 28, weight: .medium))
-                .foregroundStyle(.tertiary)
-
-            VStack(spacing: 4) {
-                Text("暂无评论")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-
-                Text("快来抢沙发吧")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-        }
+        ContentUnavailableView(
+            "暂无评论",
+            systemImage: "bubble.left.and.bubble.right",
+            description: Text("快来抢沙发吧")
+        )
         .frame(maxWidth: .infinity)
         .padding(.vertical, 24)
     }
 
     private func commentsErrorRow(message: String, topicId: Int) -> some View {
-        VStack(spacing: 12) {
-            VStack(spacing: 6) {
-                Image(systemName: "exclamationmark.triangle")
-                    .font(.system(size: 26, weight: .medium))
-                    .foregroundStyle(.tertiary)
-
-                Text(message)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
-
-            Button {
+        ContentUnavailableView {
+            Label("评论加载失败", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(message)
+        } actions: {
+            Button("重试", systemImage: "arrow.clockwise") {
                 Task {
                     await loadReply(topicId: topicId, force: true)
                 }
-            } label: {
-                Label("重试", systemImage: "arrow.clockwise")
-                    .font(.footnote.weight(.medium))
             }
-            .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 22)
@@ -784,14 +783,18 @@ struct DetailView: View {
         threadState.closeRequest = nil
         threadHeroReplyID = selectedReplyId
         selectedConversationReplyId = selectedReplyId
-        selectedConversation = conversation
+        withAnimation(commentToolbarAnimation) {
+            selectedConversation = conversation
+        }
     }
 
     private func presentAuthor(_ username: String, from replyId: Int) {
         guard !isCommentOverlayPresented else { return }
         threadState.closeRequest = nil
         threadHeroReplyID = replyId
-        selectedAuthor = username
+        withAnimation(commentToolbarAnimation) {
+            selectedAuthor = username
+        }
     }
 
     private func beginReply(to member: Member? = nil) {
@@ -836,8 +839,10 @@ struct DetailView: View {
                 threadState.liftedReplyID = replyId
             },
             onClosed: {
-                selectedConversation = nil
-                selectedAuthor = nil
+                withAnimation(commentToolbarAnimation) {
+                    selectedConversation = nil
+                    selectedAuthor = nil
+                }
                 resetReplyThreadState()
             }
         ) { item in
@@ -853,6 +858,8 @@ struct DetailView: View {
             )
             .equatable()
         }
+        // 评论浮起和落回由 ReplyThreadOverlay 自己控制。
+        .transition(.identity)
         .zIndex(1)
     }
 
@@ -900,74 +907,60 @@ struct DetailView: View {
         threadState.closeRequest = .jump(to: item.reply.id)
     }
 
-    @ViewBuilder
-    private func memberDetailView(for member: Member) -> some View {
-        List {
-            MemberDetailView(member: member)
-        }
-        .navigationTitle(member.username)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarLeading) {
-                Button(role: .destructive) {
-                    showBlockUserAlert = true
-                } label: {
-                    Image(systemName: "person.slash")
-                        .foregroundStyle(.red)
-                }
-            }
-
-            ToolbarItem(placement: .navigationBarTrailing) {
-                Button {
-                    selectedUser = nil
-                } label: {
-                    if #available(iOS 26.0, *) {
-                        Image(systemName: "xmark")
-                            .foregroundColor(.primary)
-                    } else {
-                        Image(systemName: "xmark.circle.fill")
-                            .symbolRenderingMode(.hierarchical)
-                            .foregroundStyle(.secondary)
-                            .font(.title)
-                    }
-                }
-            }
-        }
-        .alert("确定要屏蔽该用户吗？", isPresented: $showBlockUserAlert) {
-            Button("确认屏蔽", role: .destructive) {
-                withAnimation(.spring()) {
-                    BlockManager.shared.block(member.username)
-                }
-                selectedUser = nil
-            }
-            Button("取消", role: .cancel) {}
-        }
-    }
-
     private func loadTopic() async {
         guard topic == nil else { return }
         guard let id = topicId else { return }
-        topicLoadErrorMessage = nil
+        topicLoadFailure = nil
         do {
             if userManager.token != nil {
-                let response = try await V2exAPI.shared.topic(topicId: id)
-                if let r = response, r.success, let newTopic = r.result {
-                    topic = newTopic
-                } else {
-                    topicLoadErrorMessage = response?.message ?? "无法加载该主题"
+                guard let response = try await V2exAPI.shared.topic(topicId: id) else {
+                    topicLoadFailure = .requestFailed(
+                        "没有收到服务器响应，请检查网络连接后重试。"
+                    )
+                    return
                 }
+
+                guard response.success else {
+                    topicLoadFailure = response.message == "Object Not Found"
+                        ? .notFound
+                        : .requestFailed("加载主题失败，请稍后重试。")
+                    return
+                }
+
+                guard let result = response.result, let newTopic = result else {
+                    topicLoadFailure = .notFound
+                    return
+                }
+                topic = newTopic
             } else {
-                let response = try await V2exAPI.shared.topicV1(topicId: id)
-                if let newTopic = response?.first {
-                    topic = newTopic
-                } else {
-                    topicLoadErrorMessage = "无法加载该主题"
+                guard let response = try await V2exAPI.shared.topicV1(topicId: id) else {
+                    topicLoadFailure = .requestFailed(
+                        "没有收到服务器响应，请检查网络连接后重试。"
+                    )
+                    return
                 }
+
+                guard let newTopic = response.first else {
+                    topicLoadFailure = .notFound
+                    return
+                }
+                topic = newTopic
             }
         } catch {
             print("❌ 获取 Topic 失败: \(error)")
-            if (error as? URLError)?.code != .cancelled {
-                topicLoadErrorMessage = "无法加载该主题"
+            guard !(error is CancellationError),
+                (error as? URLError)?.code != .cancelled
+            else { return }
+
+            if let apiError = error as? V2exAPIError,
+                case let .httpFailure(statusCode, _, _, _, _) = apiError,
+                statusCode == 404
+            {
+                topicLoadFailure = .notFound
+            } else {
+                topicLoadFailure = .requestFailed(
+                    "加载主题失败，请检查网络连接后重试。"
+                )
             }
         }
     }

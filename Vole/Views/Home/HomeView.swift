@@ -11,6 +11,7 @@ struct HomeView: View {
 
     @Binding var selection: HomeFeed
     @State private var topicsByFeed: [HomeFeed: [Topic]] = [:]
+    @State private var feedErrors: [HomeFeed: String] = [:]
     @State private var showProfile = false
     @State private var loadingFeeds: Set<HomeFeed> = []
     @StateObject private var latestTopics = LatestTopicsStore()
@@ -32,7 +33,9 @@ struct HomeView: View {
                 isLoading: feed == .latest ? latestTopics.isLoading : loadingFeeds.contains(feed),
                 hasMore: feed == .latest && latestTopics.hasMore,
                 loadMoreID: latestTopics.contentVersion,
-                errorMessage: feed == .latest ? latestTopics.errorMessage : nil,
+                errorMessage: feed == .latest
+                    ? latestTopics.errorMessage
+                    : feedErrors[feed],
                 onLoad: {
                     await loadTopics(for: feed)
                 },
@@ -110,6 +113,10 @@ struct HomeView: View {
                     if case .collection = key { return false }
                     return true
                 }
+                feedErrors = feedErrors.filter { key, _ in
+                    if case .collection = key { return false }
+                    return true
+                }
 
                 guard case .collection(let id) = selection else { return }
                 if !value.contains(where: { $0.id == id }) {
@@ -176,12 +183,16 @@ struct HomeView: View {
         }
         loadingFeeds.insert(feed)
         defer { loadingFeeds.remove(feed) }
+        feedErrors[feed] = nil
         do {
             let result = try await action()
             topicsByFeed[feed] = result ?? []
         } catch {
             if error is CancellationError { return }
-            print("出错了: \(error)")
+            if topicsByFeed[feed] == nil {
+                topicsByFeed[feed] = []
+            }
+            feedErrors[feed] = error.localizedDescription
         }
     }
 
@@ -209,29 +220,24 @@ struct HomeView: View {
     private func loadCollectionTopics(_ collection: NodeCollection) async throws
         -> [Topic]
     {
-        await withTaskGroup(of: [Topic].self) { group in
+        try await withThrowingTaskGroup(of: [Topic].self) { group in
             for name in collection.nodeNames {
                 group.addTask {
-                    do {
-                        let topics = try await V2exAPI.shared.topics(
-                            nodeName: name
-                        ) ?? []
-                        return topics.map { topic in
-                            var topic = topic
-                            if topic.node == nil {
-                                topic.node = Node.createVirtual(name: name)
-                            }
-                            return topic
+                    let topics = try await V2exAPI.shared.topics(
+                        nodeName: name
+                    ) ?? []
+                    return topics.map { topic in
+                        var topic = topic
+                        if topic.node == nil {
+                            topic.node = Node.createVirtual(name: name)
                         }
-                    } catch {
-                        print("加载失败：\(name)", error)
-                        return []
+                        return topic
                     }
                 }
             }
 
             var all: [Topic] = []
-            for await list in group {
+            for try await list in group {
                 all.append(contentsOf: list)
             }
             return all.sorted { ($0.created ?? 0) > ($1.created ?? 0) }
@@ -306,9 +312,12 @@ private struct HomeFeedPage: View {
                     retryAction: nil
                 )
             } else {
+                let hasError = errorMessage != nil
                 HomeFeedStateView(
-                    systemImage: "doc.text.magnifyingglass",
-                    title: "暂时没有内容",
+                    systemImage: hasError
+                        ? "wifi.exclamationmark"
+                        : "doc.text.magnifyingglass",
+                    title: hasError ? "加载失败" : "暂时没有内容",
                     message: errorMessage ?? "当前列表没有加载到主题，可以稍后再试。",
                     isLoading: false
                 ) {
@@ -398,47 +407,25 @@ private struct HomeFeedStateView: View {
     let retryAction: (() -> Void)?
 
     var body: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(Color.accentColor.opacity(0.10))
-                    .frame(width: 52, height: 52)
-
-                if isLoading {
-                    ProgressView()
-                        .controlSize(.regular)
-                } else {
-                    Image(systemName: systemImage)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
+        Group {
+            if isLoading {
+                ProgressView(title)
+            } else {
+                ContentUnavailableView {
+                    Label(title, systemImage: systemImage)
+                } description: {
+                    Text(message)
+                } actions: {
+                    if let retryAction {
+                        Button(
+                            "重新加载",
+                            systemImage: "arrow.clockwise",
+                            action: retryAction
+                        )
+                    }
                 }
-            }
-
-            VStack(spacing: 5) {
-                Text(title)
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-
-                Text(message)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let retryAction {
-                Button {
-                    retryAction()
-                } label: {
-                    Label("重新加载", systemImage: "arrow.clockwise")
-                        .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .padding(.top, 2)
             }
         }
-        .padding(.horizontal, 32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(.systemGroupedBackground))
     }

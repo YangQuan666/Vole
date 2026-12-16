@@ -131,11 +131,8 @@ struct SearchResultView: View {
         List {
             Section(header: listHeaderView, footer: footerView) {
                 if isLoading {
-                    HStack {
-                        Spacer()
-                        ProgressView("搜索中…")
-                        Spacer()
-                    }
+                    ProgressView("搜索中…")
+                    .frame(maxWidth: .infinity)
                     .padding(.vertical, 40)
                     .listRowSeparator(.hidden)
                 } else if shouldShowErrorState {
@@ -396,36 +393,21 @@ struct SearchResultView: View {
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 20) {
-            Image(
-                systemName: selectedCategory == .user
+        ContentUnavailableView {
+            Label(
+                emptyStateTitle,
+                systemImage: selectedCategory == .user
                     ? "person.slash" : "magnifyingglass"
             )
-            .font(.system(size: 44, weight: .light))
-            .foregroundStyle(.quaternary)
-            .padding(.top, 60)
-
-            VStack(spacing: 8) {
-                Text(emptyStateTitle)
-                    .font(.headline)
-                    .foregroundColor(.primary)
-
-                Text(emptyStateDescription)
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
+        } description: {
+            Text(emptyStateDescription)
+        } actions: {
             if selectedCategory == .topic && hasVisibleTopicFilters {
-                Button("清除所有筛选") {
+                Button("清除所有筛选", systemImage: "line.3.horizontal.decrease.circle") {
                     resetFilters()
                 }
-                .font(.footnote)
-                .foregroundColor(.red)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 60)
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }
@@ -443,30 +425,15 @@ struct SearchResultView: View {
     }
 
     private var errorStateView: some View {
-        VStack(spacing: 20) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 44, weight: .light))
-                .foregroundStyle(.quaternary)
-                .padding(.top, 60)
-
-            VStack(spacing: 8) {
-                Text("搜索失败")
-                    .font(.headline)
-                    .foregroundColor(.primary)
-
-                Text(currentErrorMessage ?? "请稍后重试")
-                    .font(.subheadline)
-                    .foregroundColor(.secondary)
-                    .multilineTextAlignment(.center)
-            }
-
-            Button("重新搜索") {
+        ContentUnavailableView {
+            Label("搜索失败", systemImage: "wifi.exclamationmark")
+        } description: {
+            Text(currentErrorMessage ?? "请稍后重试")
+        } actions: {
+            Button("重新搜索", systemImage: "arrow.clockwise") {
                 retryCurrentSearch()
             }
-            .fontWeight(.medium)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.bottom, 60)
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
     }

@@ -161,6 +161,8 @@ struct SearchView: View {
                 }
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("屏蔽后，TA 发布的话题会从列表中隐藏，TA 的评论会从主题详情中隐藏。")
         }
     }
 }
