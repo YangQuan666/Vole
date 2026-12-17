@@ -5,6 +5,7 @@
 //  Created by 杨权 on 11/23/25.
 //
 
+import CryptoKit
 import Kingfisher
 import SwiftUI
 
@@ -734,15 +735,31 @@ private struct SearchMemberRowView: View {
     let member: Member
 
     private var avatarURL: URL? {
-        guard let avatarPath = member.getHighestQualityAvatar() else {
-            return nil
+        if let avatarPath = member.getHighestQualityAvatar() {
+            if avatarPath.hasPrefix("//") {
+                return URL(string: "https:\(avatarPath)")
+            }
+
+            if let url = URL(string: avatarPath), url.scheme != nil {
+                return url
+            }
+
+            if let url = SiteConfiguration.makeSiteURL(from: avatarPath) {
+                return url
+            }
         }
 
-        if avatarPath.hasPrefix("//") {
-            return URL(string: "https:\(avatarPath)")
-        }
+        guard let memberID = member.id else { return nil }
 
-        return SiteConfiguration.makeSiteURL(from: avatarPath)
+        let identifier = String(memberID)
+        let digest = Insecure.MD5.hash(data: Data(identifier.utf8))
+        let hash = digest.map { String(format: "%02x", Int($0)) }.joined()
+        let firstHashSegment = hash.prefix(4)
+        let secondHashSegment = hash.dropFirst(4).prefix(4)
+        let avatarPath =
+            "avatar/\(firstHashSegment)/\(secondHashSegment)/\(identifier)_large.png"
+
+        return URL(string: "https://cdn.v2ex.com/\(avatarPath)")
     }
 
     private var subtitle: String? {

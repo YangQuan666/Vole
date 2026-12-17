@@ -5,6 +5,7 @@
 //  Created by 杨权 on 11/24/25.
 //
 
+import CryptoKit
 import Kingfisher
 import SwiftSoup
 import SwiftUI
@@ -19,7 +20,12 @@ struct SearchRowView: View {
     let onTap: () -> Void
 
     @StateObject private var nodeManager = NodeManager.shared
+    @State private var resolvedAvatarURL: URL?
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var topicAvatarURL: URL? {
+        resolvedAvatarURL ?? result.source.memberAvatar.flatMap(makeAvatarURL(from:))
+    }
 
     private var nodeTitle: String {
         nodeManager.getNode(result.source.node)?.title ?? "\(result.source.node)"
@@ -72,6 +78,9 @@ struct SearchRowView: View {
             .searchResultCardStyle()
         }
         .buttonStyle(.plain)
+        .task(id: result.source.member) {
+            await resolveMissingAvatar()
+        }
     }
 
     private var nonemptyContent: String? {
@@ -83,9 +92,7 @@ struct SearchRowView: View {
 
     @ViewBuilder
     private var topicAvatar: some View {
-        if let avatarURL = result.source.memberAvatar,
-            let url = makeAvatarURL(from: avatarURL)
-        {
+        if let url = topicAvatarURL {
             KFImage(url)
                 .placeholder {
                     Circle()
@@ -169,7 +176,46 @@ struct SearchRowView: View {
         if path.hasPrefix("//") {
             return URL(string: "https:\(path)")
         }
-        return URL(string: path) ?? SiteConfiguration.makeSiteURL(from: path)
+
+        if let url = URL(string: path), url.scheme != nil {
+            return url
+        }
+
+        return SiteConfiguration.makeSiteURL(from: path)
+    }
+
+    @MainActor
+    private func resolveMissingAvatar() async {
+        guard topicAvatarURL == nil else { return }
+
+        do {
+            guard let member = try await V2exAPI.shared.memberShow(
+                username: result.source.member
+            ), !Task.isCancelled else { return }
+
+            if let avatar = member.getHighestQualityAvatar(),
+                let url = makeAvatarURL(from: avatar)
+            {
+                resolvedAvatarURL = url
+                return
+            }
+
+            guard let memberID = member.id else { return }
+            resolvedAvatarURL = avatarURL(for: memberID)
+        } catch {
+            // Keep the standard placeholder when the member lookup fails.
+        }
+    }
+
+    private func avatarURL(for memberID: Int) -> URL? {
+        let identifier = String(memberID)
+        let digest = Insecure.MD5.hash(data: Data(identifier.utf8))
+        let hash = digest.map { String(format: "%02x", Int($0)) }.joined()
+        let firstHashSegment = hash.prefix(4)
+        let secondHashSegment = hash.dropFirst(4).prefix(4)
+        let path =
+            "https://cdn.v2ex.com/avatar/\(firstHashSegment)/\(secondHashSegment)/\(identifier)_large.png"
+        return URL(string: path)
     }
 
     private func topicMetric(
