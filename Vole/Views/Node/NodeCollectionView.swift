@@ -158,7 +158,7 @@ struct NodeCollectionView: View {
         .padding(.horizontal, 10)
         .background {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(collection.color.opacity(0.1))
+                .fill(collection.color.opacity(0.14))
         }
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
