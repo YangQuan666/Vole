@@ -26,7 +26,7 @@ struct NodeCollectionView: View {
                 .listRowInsets(
                     EdgeInsets(
                         top: 10,
-                        leading: 16,
+                        leading: 12,
                         bottom: 8,
                         trailing: 0
                     )

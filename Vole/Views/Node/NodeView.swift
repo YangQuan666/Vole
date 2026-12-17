@@ -311,28 +311,24 @@ private struct MoreNodeListView: View {
     }
 
     var body: some View {
-        let nodes = filteredNodes
+        searchableNodeList
+            .navigationTitle(group.root.title ?? group.root.name)
+            .navigationBarTitleDisplayMode(.inline)
+    }
 
-        Group {
-            if nodes.isEmpty {
-                ContentUnavailableView(
-                    emptyTitle,
-                    systemImage: "magnifyingglass",
-                    description: Text(emptyDescription)
+    @ViewBuilder
+    private var searchableNodeList: some View {
+        if #available(iOS 26, *) {
+            resultsList
+                .searchable(text: $searchText, prompt: "搜索节点")
+        } else {
+            resultsList
+                .searchable(
+                    text: $searchText,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索节点"
                 )
-            } else {
-                nodeList(nodes)
-            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
-        .navigationTitle(group.root.title ?? group.root.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .searchable(
-            text: $searchText,
-            placement: .navigationBarDrawer(displayMode: .always),
-            prompt: "搜索节点"
-        )
     }
 
     private var emptyTitle: String {
@@ -347,31 +343,45 @@ private struct MoreNodeListView: View {
             : "换个节点名称试试看。"
     }
 
-    private func nodeList(_ nodes: [Node]) -> some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                ForEach(Array(nodes.enumerated()), id: \.1.name) { index, node in
-                    Button {
-                        path.append(Route.node(node))
-                    } label: {
-                        NodeRowView(node: node)
-                        .padding(.vertical, 8)
-                        .padding(.horizontal, 16)
-                    }
-                    .buttonStyle(.plain)
-
-                    if index < nodes.count - 1 {
-                        Divider()
-                            .padding(.leading, 82)
+    private var resultsList: some View {
+        List {
+            if filteredNodes.isEmpty {
+                ContentUnavailableView(
+                    emptyTitle,
+                    systemImage: "magnifyingglass",
+                    description: Text(emptyDescription)
+                )
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 72)
+                .listRowInsets(EdgeInsets())
+                .listRowSeparator(.hidden)
+                .listRowBackground(Color.clear)
+            } else {
+                Section {
+                    ForEach(filteredNodes, id: \.name) { node in
+                        Button {
+                            path.append(Route.node(node))
+                        } label: {
+                            NodeRowView(node: node)
+                                .padding(.vertical, 4)
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(
+                            EdgeInsets(
+                                top: 4,
+                                leading: 16,
+                                bottom: 4,
+                                trailing: 16
+                            )
+                        )
                     }
                 }
             }
-            .background(Color(.secondarySystemGroupedBackground))
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .padding(.bottom, 24)
         }
+        .listStyle(.insetGrouped)
+        .scrollContentBackground(.hidden)
+        .background(Color(.systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
     }
 }
 

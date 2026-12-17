@@ -319,7 +319,7 @@ private struct HomeNodeCollectionBar: View {
                     .buttonStyle(.plain)
                 }
             }
-            .padding(.horizontal)
+            .padding(.horizontal, 12)
             .scrollTargetLayout()
         }
         .padding(.vertical, 8)
