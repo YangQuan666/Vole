@@ -57,6 +57,7 @@ struct SearchHistoryView: View {
         }
         .homeLikeListTopInset()
         .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.immediately)
     }
 }
 

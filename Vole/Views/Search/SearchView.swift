@@ -8,16 +8,24 @@
 import SwiftUI
 
 struct SearchView: View {
+    let isActive: Bool
+    let focusRequest: Int
+
     @State private var searchText = ""
     @State private var submittedQuery = ""
     @State private var showProfile = false
     @State private var showAlert = false
+    @FocusState private var isSearchFocused: Bool
 
     @ObservedObject private var blockManager = BlockManager.shared
     @StateObject private var history = SearchHistory.shared
     @EnvironmentObject var navManager: NavigationManager
     @Environment(\.openURL) private var openURL
-    @Environment(\.dismissSearch) private var dismissSearch
+
+    init(isActive: Bool = true, focusRequest: Int = 0) {
+        self.isActive = isActive
+        self.focusRequest = focusRequest
+    }
 
     var body: some View {
         NavigationStack(path: $navManager.searchPath) {
@@ -41,19 +49,6 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .modifier(HomeTitleDisplayModeModifier())
-            .searchable(
-                text: $searchText,
-                placement: .navigationBarDrawer(displayMode: .automatic),
-                prompt: "搜索 主题、节点、用户"
-            )
-            .onSubmit(of: .search) {
-                handleSubmit(searchText)
-            }
-            .onChange(of: searchText) { _, newValue in
-                if newValue.isEmpty {
-                    submittedQuery = ""
-                }
-            }
             .navigationDestination(
                 for: Route.self,
                 destination: routeDestination
@@ -67,6 +62,39 @@ struct SearchView: View {
             }
             .sheet(isPresented: $showProfile) {
                 ProfileView()
+            }
+        }
+        .modifier(
+            SearchFieldModifier(
+                text: $searchText,
+                isFocused: $isSearchFocused
+            )
+        )
+        .onSubmit(of: .search) {
+            handleSubmit(searchText)
+        }
+        .onChange(of: searchText) { _, newValue in
+            if newValue.trimmingCharacters(
+                in: .whitespacesAndNewlines
+            ).isEmpty {
+                if !submittedQuery.isEmpty {
+                    submittedQuery = ""
+                }
+            }
+        }
+        .onChange(of: isActive) { _, active in
+            if active {
+                focusSearchOnActivation()
+            }
+        }
+        .onChange(of: focusRequest) { _, _ in
+            if isActive {
+                focusSearchField()
+            }
+        }
+        .onAppear {
+            if isActive {
+                focusSearchOnActivation()
             }
         }
     }
@@ -84,7 +112,9 @@ struct SearchView: View {
                 .foregroundStyle(.secondary)
 
             Text(
-                searchText.isEmpty
+                searchText.trimmingCharacters(
+                    in: .whitespacesAndNewlines
+                ).isEmpty
                     ? "输入关键词，开始探索 V2EX"
                     : "点击键盘上的搜索开始查找"
             )
@@ -105,9 +135,26 @@ struct SearchView: View {
         let trimmed = keyword.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
+        if searchText != trimmed {
+            searchText = trimmed
+        }
         history.add(trimmed)
+        if !navManager.searchPath.isEmpty {
+            navManager.searchPath = NavigationPath()
+        }
         submittedQuery = trimmed
-        dismissSearch()
+        // 只收起键盘，保留搜索框内的关键词和当前结果页
+        isSearchFocused = false
+    }
+
+    private func focusSearchOnActivation() {
+        guard submittedQuery.isEmpty else { return }
+        focusSearchField()
+    }
+
+    private func focusSearchField() {
+        guard navManager.searchPath.isEmpty else { return }
+        isSearchFocused = true
     }
 
     @ViewBuilder
@@ -121,7 +168,8 @@ struct SearchView: View {
             NodeDetailView(node: node, path: $navManager.searchPath)
         case .member(let member):
             memberDetailView(for: member)
-        default: EmptyView()
+        default:
+            EmptyView()
         }
     }
 
@@ -179,4 +227,33 @@ struct SearchView: View {
             Text("屏蔽后，TA 发布的话题会从列表中隐藏，TA 的评论会从主题详情中隐藏。")
         }
     }
+}
+
+private struct SearchFieldModifier: ViewModifier {
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .searchable(text: $text, prompt: "搜索 主题、节点、用户")
+                .searchFocused(isFocused)
+                .searchDictationBehavior(.inline(activation: .onSelect))
+        } else {
+            content
+                .searchable(
+                    text: $text,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索 主题、节点、用户"
+                )
+                .searchFocused(isFocused)
+                .searchDictationBehavior(.inline(activation: .onSelect))
+        }
+    }
+}
+
+#Preview {
+    SearchView()
+        .environmentObject(NavigationManager())
 }

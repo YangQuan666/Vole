@@ -166,6 +166,7 @@ struct SearchResultView: View {
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
+        .scrollDismissesKeyboard(.immediately)
         .homeLikeListTopInset()
         .sheet(isPresented: $isNodeFilterPresented) {
             SearchNodeFilterSheet(
@@ -537,11 +538,7 @@ struct SearchResultView: View {
     }
 
     private func resetFilters() {
-        filterOptions = SearchFilterOptions(
-            timeRange: .all,
-            nodeName: "",
-            sortType: .weight
-        )
+        filterOptions = SearchFilterOptions()
         applyTopicFilters()
     }
 
@@ -583,7 +580,15 @@ struct SearchResultView: View {
         let req = buildRequest(from: 0)
         do {
             let res = try await SoV2exService.shared.search(req)
-            if Task.isCancelled { return }
+            if Task.isCancelled {
+                await MainActor.run {
+                    guard generation == self.topicSearchGeneration else { return }
+                    if case .loading = self.topicLoadState {
+                        self.topicLoadState = .idle
+                    }
+                }
+                return
+            }
 
             await MainActor.run {
                 guard generation == self.topicSearchGeneration else { return }
@@ -594,9 +599,16 @@ struct SearchResultView: View {
                 self.topicLoadState = .loaded
             }
         } catch {
+            let wasCancelled = error is CancellationError || Task.isCancelled
             await MainActor.run {
                 guard generation == self.topicSearchGeneration else { return }
-                self.topicLoadState = .failed("话题搜索请求失败，请检查网络后重试")
+                if wasCancelled {
+                    if case .loading = self.topicLoadState {
+                        self.topicLoadState = .idle
+                    }
+                } else {
+                    self.topicLoadState = .failed("话题搜索请求失败，请检查网络后重试")
+                }
             }
         }
     }
@@ -604,13 +616,28 @@ struct SearchResultView: View {
     private func performNodeSearch() async {
         do {
             let list = try await nodeManager.search(name: query)
+            if Task.isCancelled {
+                await MainActor.run {
+                    if case .loading = self.nodeLoadState {
+                        self.nodeLoadState = .idle
+                    }
+                }
+                return
+            }
             await MainActor.run {
                 self.nodes = list
                 self.nodeLoadState = .loaded
             }
         } catch {
+            let wasCancelled = error is CancellationError || Task.isCancelled
             await MainActor.run {
-                self.nodeLoadState = .failed("节点搜索失败，请检查网络后重试")
+                if wasCancelled {
+                    if case .loading = self.nodeLoadState {
+                        self.nodeLoadState = .idle
+                    }
+                } else {
+                    self.nodeLoadState = .failed("节点搜索失败，请检查网络后重试")
+                }
             }
         }
     }
@@ -618,13 +645,28 @@ struct SearchResultView: View {
     private func performUserSearch() async {
         do {
             let members = try await userManager.search(name: query)
+            if Task.isCancelled {
+                await MainActor.run {
+                    if case .loading = self.userLoadState {
+                        self.userLoadState = .idle
+                    }
+                }
+                return
+            }
             await MainActor.run {
                 self.users = members
                 self.userLoadState = .loaded
             }
         } catch {
+            let wasCancelled = error is CancellationError || Task.isCancelled
             await MainActor.run {
-                self.userLoadState = .failed("用户搜索失败，请检查网络后重试")
+                if wasCancelled {
+                    if case .loading = self.userLoadState {
+                        self.userLoadState = .idle
+                    }
+                } else {
+                    self.userLoadState = .failed("用户搜索失败，请检查网络后重试")
+                }
             }
         }
     }
@@ -643,7 +685,13 @@ struct SearchResultView: View {
 
         do {
             let res = try await SoV2exService.shared.search(req)
-            if Task.isCancelled { return }
+            if Task.isCancelled {
+                await MainActor.run {
+                    guard generation == self.topicSearchGeneration else { return }
+                    self.isPagingLoading = false
+                }
+                return
+            }
 
             await MainActor.run {
                 guard generation == self.topicSearchGeneration else { return }
@@ -661,10 +709,13 @@ struct SearchResultView: View {
                 self.isPagingLoading = false
             }
         } catch {
+            let wasCancelled = error is CancellationError || Task.isCancelled
             await MainActor.run {
                 guard generation == self.topicSearchGeneration else { return }
                 self.isPagingLoading = false
-                self.pagingErrorMessage = "加载更多失败，请稍后重试"
+                if !wasCancelled {
+                    self.pagingErrorMessage = "加载更多失败，请稍后重试"
+                }
             }
         }
     }

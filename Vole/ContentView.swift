@@ -10,6 +10,7 @@ import SwiftUI
 struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var selection: TabID = .home
+    @State private var searchFocusRequest = 0
     @State private var homeFeedSelection: HomeFeed = .latest
     @StateObject private var navManager = NavigationManager()
     @StateObject private var collectionManager = NodeCollectionManager.shared
@@ -19,7 +20,7 @@ struct ContentView: View {
 
         Group {
             if #available(iOS 26, *) {
-                TabView(selection: $selection) {
+                TabView(selection: tabSelection) {
                     Tab("主页", systemImage: "doc.text.image", value: .home) {
                         HomeView(selection: $homeFeedSelection)
                     }
@@ -47,7 +48,10 @@ struct ContentView: View {
                         value: .search,
                         role: .search
                     ) {
-                        SearchView()
+                        SearchView(
+                            isActive: selection == .search,
+                            focusRequest: searchFocusRequest
+                        )
                     }
                 }
                 .tabBarMinimizeBehavior(.onScrollDown)
@@ -57,7 +61,7 @@ struct ContentView: View {
                     feeds: HomeFeed.visibleFeeds(using: collectionManager)
                 )
             } else {
-                TabView(selection: $selection) {
+                TabView(selection: tabSelection) {
                     Tab("主页", systemImage: "doc.text.image", value: .home) {
                         HomeView(selection: $homeFeedSelection)
                     }
@@ -85,7 +89,10 @@ struct ContentView: View {
                         value: .search,
                         role: .search
                     ) {
-                        SearchView()
+                        SearchView(
+                            isActive: selection == .search,
+                            focusRequest: searchFocusRequest
+                        )
                     }
                 }
             }
@@ -97,6 +104,21 @@ struct ContentView: View {
         .onChange(of: scenePhase) { _, newValue in
             notifyManager.updateScenePhase(newValue)
         }
+    }
+
+    private var tabSelection: Binding<TabID> {
+        Binding(
+            get: { selection },
+            set: { newValue in
+                let isSearchReselect = newValue == .search && selection == .search
+                if selection != newValue {
+                    selection = newValue
+                }
+                if isSearchReselect {
+                    searchFocusRequest += 1
+                }
+            }
+        )
     }
 }
 
