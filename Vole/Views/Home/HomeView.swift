@@ -312,7 +312,7 @@ private struct HomeNodeCollectionBar: View {
                         .padding(.horizontal, 12)
                         .background {
                             Capsule()
-                                .fill(Color.secondary.opacity(0.1))
+                                .fill(Color(.secondarySystemGroupedBackground))
                         }
                         .contentShape(Capsule())
                     }
