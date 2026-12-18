@@ -20,6 +20,10 @@ struct NodeCollectionView: View {
     @ObservedObject private var userManager = UserManager.shared
     @ObservedObject private var blockManager = BlockManager.shared
 
+    private var showsLoadingState: Bool {
+        isLoading && topics.isEmpty
+    }
+
     var body: some View {
         List {
             nodeSelectorHeader
@@ -34,76 +38,19 @@ struct NodeCollectionView: View {
                 .listRowSeparator(.hidden)
                 .listRowBackground(Color.clear)
 
-            if isLoading && topics.isEmpty {
-                HStack {
-                    Spacer()
-                    ProgressView("加载中…")
-                    Spacer()
-                }
-                .padding(.vertical, 24)
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else if let loadErrorMessage,
-                blockManager.visible(topics).isEmpty
-            {
-                ContentUnavailableView {
-                    Label("主题加载失败", systemImage: "wifi.exclamationmark")
-                } description: {
-                    Text(loadErrorMessage)
-                } actions: {
-                    Button("重新加载", systemImage: "arrow.clockwise") {
-                        Task { await loadTopics() }
-                    }
-                }
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else if blockManager.visible(topics).isEmpty {
-                ContentUnavailableView(
-                    "暂无主题",
-                    systemImage: "text.bubble",
-                    description: Text("这些节点暂时没有可显示的主题。")
-                )
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(blockManager.visible(topics)) { topic in
-                    TopicRow(topic: topic) {
-                        if userManager.token != nil {
-                            path.append(Route.topicId(topic.id))
-                        } else {
-                            path.append(Route.topic(topic))
-                        }
-                    }
-                    .listRowInsets(
-                        EdgeInsets(
-                            top: 6,
-                            leading: 12,
-                            bottom: 6,
-                            trailing: 12
-                        )
-                    )
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
-
-                if let loadErrorMessage {
-                    ContentUnavailableView {
-                        Label("主题加载失败", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(loadErrorMessage)
-                    } actions: {
-                        Button("重新加载", systemImage: "arrow.clockwise") {
-                            Task { await loadTopics() }
-                        }
-                    }
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-                }
+            if !showsLoadingState {
+                topicRows
             }
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
+        .overlay {
+            if showsLoadingState {
+                ProgressView("加载中…")
+                    .allowsHitTesting(false)
+            }
+        }
         .navigationTitle(collection.name)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -113,6 +60,48 @@ struct NodeCollectionView: View {
         }
         .refreshable {
             await loadTopics()
+        }
+    }
+
+    @ViewBuilder
+    private var topicRows: some View {
+        let visibleTopics = blockManager.visible(topics)
+
+        ForEach(visibleTopics) { topic in
+            TopicRow(topic: topic) {
+                if userManager.token != nil {
+                    path.append(Route.topicId(topic.id))
+                } else {
+                    path.append(Route.topic(topic))
+                }
+            }
+            .listRowInsets(
+                EdgeInsets(top: 6, leading: 12, bottom: 6, trailing: 12)
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        }
+
+        if let loadErrorMessage {
+            ContentUnavailableView {
+                Label("主题加载失败", systemImage: "wifi.exclamationmark")
+            } description: {
+                Text(loadErrorMessage)
+            } actions: {
+                Button("重新加载", systemImage: "arrow.clockwise") {
+                    Task { await loadTopics() }
+                }
+            }
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+        } else if visibleTopics.isEmpty {
+            ContentUnavailableView(
+                "暂无主题",
+                systemImage: "text.bubble",
+                description: Text("这些节点暂时没有可显示的主题。")
+            )
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
         }
     }
 

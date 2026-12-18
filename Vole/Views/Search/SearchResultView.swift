@@ -147,19 +147,15 @@ struct SearchResultView: View {
             Section(header: categoryPickerView, footer: footerView) {
                 categoryControlsRow
 
-                if isLoading {
-                    ProgressView("搜索中…")
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 40)
-                        .listRowSeparator(.hidden)
-                        .listRowBackground(Color.clear)
-                } else if shouldShowErrorState {
-                    errorStateView
-                } else if shouldShowEmptyState {
-                    emptyStateView
-                        .transition(.opacity)
-                } else {
-                    renderSearchResults()
+                if !isLoading {
+                    if shouldShowErrorState {
+                        errorStateView
+                    } else if shouldShowEmptyState {
+                        emptyStateView
+                            .transition(.opacity)
+                    } else {
+                        renderSearchResults()
+                    }
                 }
             }
         }
@@ -168,6 +164,12 @@ struct SearchResultView: View {
         .background(Color(.systemGroupedBackground))
         .scrollDismissesKeyboard(.immediately)
         .homeLikeListTopInset()
+        .overlay {
+            if isLoading {
+                ProgressView("搜索中…")
+                    .allowsHitTesting(false)
+            }
+        }
         .sheet(isPresented: $isNodeFilterPresented) {
             SearchNodeFilterSheet(
                 nodeName: $filterOptions.nodeName,

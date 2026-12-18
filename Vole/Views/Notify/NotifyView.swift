@@ -138,13 +138,6 @@ struct NotifyView: View {
     private var notificationList: some View {
         // 使用 List 承载通知卡片，行内的 swipeActions 才能生效。
         List {
-            if filteredNotifications.isEmpty,
-                !notifyManager.notifications.isEmpty
-            {
-                filteredEmptyRow
-                    .notificationListRow()
-            }
-
             ForEach(notificationSections) { section in
                 Text(section.title)
                     .font(.subheadline.weight(.semibold))
@@ -177,7 +170,7 @@ struct NotifyView: View {
                 }
             }
 
-            if !filteredNotifications.isEmpty || notifyManager.hasNextPage {
+            if !filteredNotifications.isEmpty {
                 footerView
                     .notificationListRow()
             }
@@ -201,22 +194,10 @@ struct NotifyView: View {
         .animation(.snappy, value: notifyManager.hasPendingRefresh)
     }
 
-    private var filteredEmptyRow: some View {
-        ContentUnavailableView(
-            notificationFilter.emptyTitle,
-            systemImage: notificationFilter.symbol,
-            description: Text(
-                notifyManager.hasNextPage
-                    ? "当前已加载通知中没有匹配项。"
-                    : "当前没有符合条件的通知。"
-            )
-        )
-    }
-
     @ViewBuilder
     private var listStateOverlay: some View {
-        if notifyManager.notifications.isEmpty {
-            if notifyManager.isLoading {
+        if filteredNotifications.isEmpty {
+            if notifyManager.notifications.isEmpty && notifyManager.isLoading {
                 loadingStateView
             } else {
                 emptyStateView
@@ -240,18 +221,46 @@ struct NotifyView: View {
     }
 
     private var emptyStateView: some View {
-        ContentUnavailableView(
-            notificationFilter.emptyTitle,
-            systemImage: notificationFilter.symbol,
-            description: Text(
-                notificationFilter == .all
-                    ? "有人和你互动时，这里会自动更新"
-                    : "当前没有未读通知"
+        let canLoadMore = notificationFilter == .unread
+            && notifyManager.hasNextPage
+            && !notifyManager.notifications.isEmpty
+
+        return ContentUnavailableView {
+            Label(
+                notificationFilter.emptyTitle,
+                systemImage: notificationFilter.symbol
             )
-        )
+        } description: {
+            if notificationFilter == .all {
+                Text("有人和你互动时，这里会自动更新")
+            } else if canLoadMore {
+                Text("当前已加载的通知里没有未读通知。")
+            } else {
+                Text("当前没有未读通知")
+            }
+        } actions: {
+            if canLoadMore {
+                loadMoreButton
+            }
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
-        .allowsHitTesting(false)
+        .allowsHitTesting(canLoadMore)
+    }
+
+    private var loadMoreButton: some View {
+        Button {
+            Task {
+                await notifyManager.loadNextPage()
+            }
+        } label: {
+            if notifyManager.isLoading {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Label("加载更多通知", systemImage: "arrow.down")
+            }
+        }
+        .disabled(notifyManager.isLoading)
     }
 
     @ViewBuilder
@@ -268,21 +277,9 @@ struct NotifyView: View {
                 .frame(maxWidth: .infinity, alignment: .center)
                 .padding(.vertical, 12)
             } else {
-                Button {
-                    Task {
-                        await notifyManager.loadNextPage()
-                    }
-                } label: {
-                    if notifyManager.isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    } else {
-                        Label("加载更多通知", systemImage: "arrow.down")
-                    }
-                }
-                .disabled(notifyManager.isLoading)
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 12)
+                loadMoreButton
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
             }
         } else if notifyManager.totalCount > 0 {
             Text(

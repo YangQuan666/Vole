@@ -340,13 +340,18 @@ private struct HomeFeedPage: View {
 
     @ObservedObject private var blockManager = BlockManager.shared
 
+    private var showsLoadingState: Bool {
+        guard let topics else { return true }
+        return topics.isEmpty && isLoading
+    }
+
     var body: some View {
         List {
             collectionBarListRow
 
             if let topics, !topics.isEmpty {
                 topicRows(topics)
-            } else {
+            } else if !showsLoadingState {
                 emptyStateRow
             }
         }
@@ -356,6 +361,12 @@ private struct HomeFeedPage: View {
         .homeLikeListTopInset()
         .refreshable {
             await onLoad()
+        }
+        .overlay {
+            if showsLoadingState {
+                ProgressView("正在加载主题")
+                    .allowsHitTesting(false)
+            }
         }
     }
 
@@ -401,27 +412,23 @@ private struct HomeFeedPage: View {
 
     @ViewBuilder
     private var emptyStateRow: some View {
-        let showLoading = topics == nil || isLoading
         let hasError = errorMessage != nil
-        HomeFeedStateView(
-            systemImage: showLoading
-                ? "arrow.triangle.2.circlepath"
-                : hasError
-                    ? "wifi.exclamationmark"
-                    : "doc.text.magnifyingglass",
-            title: showLoading
-                ? "正在加载主题"
-                : hasError ? "加载失败" : "暂时没有内容",
-            message: showLoading
-                ? "稍等片刻，内容马上回来。"
-                : errorMessage ?? "当前列表没有加载到主题，可以稍后再试。",
-            isLoading: showLoading
-        ) {
-            Task {
-                await onRetry()
+        ContentUnavailableView {
+            Label(
+                hasError ? "加载失败" : "暂时没有内容",
+                systemImage: hasError ? "wifi.exclamationmark" : "doc.text.magnifyingglass"
+            )
+        } description: {
+            Text(errorMessage ?? "当前列表没有加载到主题，可以稍后再试。")
+        } actions: {
+            Button("重新加载", systemImage: "arrow.clockwise") {
+                Task {
+                    await onRetry()
+                }
             }
         }
         .frame(maxWidth: .infinity)
+        .background(Color(.systemGroupedBackground))
         .padding(.vertical, 24)
         .listRowSeparator(.hidden)
         .listRowBackground(Color.clear)
@@ -460,38 +467,6 @@ private struct HomeFeedLoadMore: View {
                 guard isVisible else { return }
                 await onLoad()
             }
-    }
-}
-
-private struct HomeFeedStateView: View {
-    let systemImage: String
-    let title: String
-    let message: String
-    let isLoading: Bool
-    let retryAction: (() -> Void)?
-
-    var body: some View {
-        Group {
-            if isLoading {
-                ProgressView(title)
-            } else {
-                ContentUnavailableView {
-                    Label(title, systemImage: systemImage)
-                } description: {
-                    Text(message)
-                } actions: {
-                    if let retryAction {
-                        Button(
-                            "重新加载",
-                            systemImage: "arrow.clockwise",
-                            action: retryAction
-                        )
-                    }
-                }
-            }
-        }
-        .frame(maxWidth: .infinity)
-        .background(Color(.systemGroupedBackground))
     }
 }
 

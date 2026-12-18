@@ -83,7 +83,6 @@ struct SearchNodeFilterSheet: View {
             Spacer(minLength: 0)
         case .loading:
             loadingView
-            Spacer(minLength: 0)
         case .loadFailed:
             loadFailedView
             Spacer(minLength: 0)
