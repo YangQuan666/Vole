@@ -60,7 +60,7 @@ struct NodeDetailView: View {
 
                     if !blockManager.visible(topics).isEmpty {
                         ForEach(blockManager.visible(topics)) { topic in
-                            TopicRow(topic: topic) {
+                            TopicRow(topic: topic, onNavigate: { path.append($0) }) {
                                 if userManager.token != nil {
                                     path.append(Route.topicId(topic.id))
                                 } else {

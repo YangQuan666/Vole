@@ -52,6 +52,9 @@ struct HomeView: View {
                         await loadTopics(for: feed)
                     }
                 },
+                onNavigate: { route in
+                    navManager.homePath.append(route)
+                },
                 onSelectTopic: { topic in
                     openTopic(topic)
                 }
@@ -336,6 +339,7 @@ private struct HomeFeedPage: View {
     let onLoad: () async -> Void
     let onLoadMore: () async -> Void
     let onRetry: () async -> Void
+    let onNavigate: (Route) -> Void
     let onSelectTopic: (Topic) -> Void
 
     @ObservedObject private var blockManager = BlockManager.shared
@@ -373,7 +377,7 @@ private struct HomeFeedPage: View {
     @ViewBuilder
     private func topicRows(_ topics: [Topic]) -> some View {
         ForEach(blockManager.visible(topics)) { topic in
-            TopicRow(topic: topic) {
+            TopicRow(topic: topic, onNavigate: onNavigate) {
                 onSelectTopic(topic)
             }
             .listRowInsets(

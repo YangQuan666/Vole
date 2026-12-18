@@ -5,48 +5,123 @@
 //  Created by 杨权 on 8/17/25.
 //
 
+import AVKit
+import Combine
 import Kingfisher
+import QuickLook
 import SwiftUI
 
 struct TopicRow: View {
     let topic: Topic
+    let onNavigate: (Route) -> Void
     let onTap: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var selectedVideo: TopicContentPreview.Media?
 
     var body: some View {
+        let preview = TopicContentPreview.cached(
+            for: topic.content,
+            relativeTo: URL(string: SiteConfiguration.selectedBaseURL)
+        )
+        let hasRichPreview = preview?.media != nil || preview?.attachment != nil || preview?.webLink != nil
+
         HStack(alignment: .top, spacing: 12) {
             topicAvatar
+                .contentShape(Rectangle())
+                .onTapGesture(perform: onTap)
+                .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 7) {
-                topicMetaLine
-                topicTitle
+                Button(action: onTap) {
+                    topicHeading(summary: hasRichPreview ? nil : preview?.summary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
 
-                if let summary = topicSummary {
-                    Text(summary)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                if let preview, let media = preview.media {
+                    mediaButton(media, preview: preview)
+                } else if let attachment = preview?.attachment {
+                    TopicAttachmentPreviewButton(attachment: attachment)
+                        .id(attachment.url)
+                        .frame(maxWidth: 560, alignment: .leading)
+                } else if let link = preview?.webLink {
+                    MarkdownLinkPreviewCard(url: link.url, title: link.title, onNavigate: onNavigate)
+                        .id(link.url)
+                        .frame(maxWidth: 560, alignment: .leading)
                 }
 
                 topicFooter
                     .padding(.top, 1)
+                    .contentShape(Rectangle())
+                    .onTapGesture(perform: onTap)
             }
         }
         .padding(14)
-        .background(
+        .background {
             cardShape
                 .fill(Color(.secondarySystemGroupedBackground))
-        )
+                .onTapGesture(perform: onTap)
+                .accessibilityHidden(true)
+        }
         .overlay {
             cardShape
                 .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
         .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
-        .contentShape(cardShape)
-        .onTapGesture {
-            onTap()
+        .sheet(item: $selectedVideo) { video in
+            TopicVideoPlayerSheet(url: video.url)
+        }
+    }
+
+    private func topicHeading(summary: AttributedString?) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            topicMetaLine
+            topicTitle
+
+            if let summary {
+                Text(summary)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(3)
+            }
+        }
+    }
+
+    private func mediaButton(
+        _ media: TopicContentPreview.Media,
+        preview: TopicContentPreview
+    ) -> some View {
+        Button {
+            switch media.kind {
+            case .image: onTap()
+            case .video: selectedVideo = media
+            }
+        } label: {
+            TopicMediaPreview(
+                media: media,
+                summary: preview.summary,
+                additionalMediaCount: preview.additionalMediaCount
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(mediaAccessibilityLabel(media))
+        .accessibilityValue(preview.additionalMediaCount > 0
+            ? Text("还有 \(preview.additionalMediaCount) 个媒体")
+            : Text(""))
+    }
+
+    private func mediaAccessibilityLabel(_ media: TopicContentPreview.Media) -> Text {
+        switch media.kind {
+        case .image:
+            if let altText = media.altText {
+                Text("查看主题图片，\(altText)")
+            } else {
+                Text("查看主题图片")
+            }
+        case .video:
+            Text("播放视频")
         }
     }
 
@@ -213,17 +288,6 @@ struct TopicRow: View {
         return node.name
     }
 
-    private var topicSummary: String? {
-        guard let content = topic.content else { return nil }
-
-        let summary = content
-            .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-
-        guard !summary.isEmpty else { return nil }
-        return summary
-    }
-
     /// 节点作为主题元信息展示，不使用按钮或标签背景。
     private func nodeLabel(_ title: String) -> some View {
         HStack(spacing: 4) {
@@ -253,9 +317,203 @@ struct TopicRow: View {
     }
 }
 
+private struct TopicAttachmentPreviewButton: View {
+    let attachment: TopicContentPreview.Attachment
+
+    @Environment(\.openURL) private var openURL
+    @State private var isPreparing = false
+    @State private var previewURL: URL?
+    @State private var showsDownloadError = false
+
+    var body: some View {
+        Button {
+            isPreparing = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "doc")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(attachment.filename)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+
+                    Text(attachment.contentType.localizedDescription ?? "PDF")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Group {
+                    if isPreparing {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: "chevron.forward")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .frame(width: 20)
+            }
+            .padding(10)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isPreparing)
+        .accessibilityHint("打开文件预览")
+        .task(id: isPreparing) {
+            guard isPreparing else { return }
+            defer { isPreparing = false }
+
+            do {
+                let fileURL = try await TopicAttachmentPreviewFiles.shared.fileURL(for: attachment)
+                try Task.checkCancellation()
+                previewURL = fileURL
+            } catch {
+                if !Task.isCancelled { showsDownloadError = true }
+            }
+        }
+        .quickLookPreview($previewURL)
+        .alert("无法预览文件", isPresented: $showsDownloadError) {
+            Button("打开原链接") {
+                openURL.openPreferringInApp(attachment.url)
+            }
+            Button("取消", role: .cancel) {}
+        }
+    }
+}
+
+private struct TopicMediaPreview: View {
+    let media: TopicContentPreview.Media
+    let summary: AttributedString?
+    let additionalMediaCount: Int
+
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        Rectangle()
+            .fill(Color(.tertiarySystemFill))
+            .aspectRatio(16.0 / 9.0, contentMode: .fit)
+            .overlay {
+                switch media.kind {
+                case .image:
+                    GeometryReader { geometry in
+                        image(size: geometry.size)
+                    }
+                case .video:
+                    Label("播放视频", systemImage: "play.circle.fill")
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 42, weight: .medium))
+                        .foregroundStyle(.primary)
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                if additionalMediaCount > 0 {
+                    Text("+\(additionalMediaCount)")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.68), in: Capsule())
+                        .padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .frame(maxWidth: 560)
+            .accessibilityHidden(true)
+    }
+
+    private func image(size: CGSize) -> some View {
+        KFImage(media.url)
+            .downsampling(size: size)
+            .scaleFactor(displayScale)
+            .cancelOnDisappear(true)
+            .placeholder {
+                Image(systemName: "photo")
+                    .foregroundStyle(.tertiary)
+            }
+            .onFailureView {
+                if let summary {
+                    Text(summary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(3)
+                        .padding(.horizontal, 16)
+                } else {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .resizable()
+            .scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped()
+    }
+}
+
+private struct TopicVideoPlayerSheet: View {
+    let url: URL
+
+    @State private var player: AVPlayer?
+    @State private var playbackFailed = false
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                if playbackFailed {
+                    ContentUnavailableView("无法播放视频", systemImage: "play.slash")
+                        .preferredColorScheme(.dark)
+                } else {
+                    VideoPlayer(player: player)
+                }
+            }
+            .navigationTitle("视频")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    ToolbarCloseButton()
+                }
+            }
+        }
+        .task {
+            let item = AVPlayerItem(url: url)
+            let player = AVPlayer(playerItem: item)
+            self.player = player
+            player.play()
+
+            for await status in item.publisher(for: \.status, options: [.initial, .new]).values {
+                if status == .failed {
+                    playbackFailed = true
+                    break
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: AVPlayerItem.failedToPlayToEndTimeNotification)) {
+            notification in
+            if let item = notification.object as? AVPlayerItem, item === player?.currentItem {
+                playbackFailed = true
+            }
+        }
+        .onDisappear {
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            player = nil
+        }
+    }
+}
+
 #Preview {
     //    let topic = ModelData().topics[0]
-    //    TopicRow(topic: topic) {
+    //    TopicRow(topic: topic, onNavigate: { _ in }) {
     //
     //    }
 }

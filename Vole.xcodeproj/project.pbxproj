@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		14351E412EE9BBF600B97FCB /* EULA.md in Resources */ = {isa = PBXBuildFile; fileRef = 14351E402EE9BBF600B97FCB /* EULA.md */; };
 		144905932E58A8F60009F393 /* MarkdownView in Frameworks */ = {isa = PBXBuildFile; productRef = 144905922E58A8F60009F393 /* MarkdownView */; };
+		14A8CD5C2F14000100D72D10 /* Markdown in Frameworks */ = {isa = PBXBuildFile; productRef = 14A8CD5B2F14000100D72D10 /* Markdown */; };
 		14B600512ED74AE600C9415D /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = 14B600502ED74AE600C9415D /* LICENSE */; };
 		14F7DDE42ECB790400065422 /* SwiftSoup in Frameworks */ = {isa = PBXBuildFile; productRef = 14F7DDE32ECB790400065422 /* SwiftSoup */; };
 		14F82C652E56106700B2321A /* Kingfisher in Frameworks */ = {isa = PBXBuildFile; productRef = 14F82C642E56106700B2321A /* Kingfisher */; };
@@ -66,6 +67,7 @@
 				14F82C652E56106700B2321A /* Kingfisher in Frameworks */,
 				14F82C6B2E58A5EF00B2321A /* Highlightr in Frameworks */,
 				144905932E58A8F60009F393 /* MarkdownView in Frameworks */,
+				14A8CD5C2F14000100D72D10 /* Markdown in Frameworks */,
 				14F7DDE42ECB790400065422 /* SwiftSoup in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -140,6 +142,7 @@
 				14F82C642E56106700B2321A /* Kingfisher */,
 				14F82C6C2E58A5EF00B2321A /* Highlightr */,
 				144905922E58A8F60009F393 /* MarkdownView */,
+				14A8CD5B2F14000100D72D10 /* Markdown */,
 				14F7DDE32ECB790400065422 /* SwiftSoup */,
 			);
 			productName = Vole;
@@ -229,6 +232,7 @@
 				14F82C632E560F5600B2321A /* XCRemoteSwiftPackageReference "Kingfisher" */,
 				14F82C6D2E58A5EF00B2321A /* XCRemoteSwiftPackageReference "Highlightr" */,
 				14F82C6A2E58A5EF00B2321A /* XCRemoteSwiftPackageReference "MarkdownView" */,
+				14A8CD5A2F14000100D72D10 /* XCRemoteSwiftPackageReference "swift-markdown" */,
 				14F7DDE22ECB788500065422 /* XCRemoteSwiftPackageReference "SwiftSoup" */,
 			);
 			preferredProjectObjectVersion = 77;
@@ -618,6 +622,14 @@
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */
+		14A8CD5A2F14000100D72D10 /* XCRemoteSwiftPackageReference "swift-markdown" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swiftlang/swift-markdown.git";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 0.8.0;
+			};
+		};
 		14F7DDE22ECB788500065422 /* XCRemoteSwiftPackageReference "SwiftSoup" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/scinfu/SwiftSoup.git";
@@ -657,6 +669,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = 14F82C6A2E58A5EF00B2321A /* XCRemoteSwiftPackageReference "MarkdownView" */;
 			productName = MarkdownView;
+		};
+		14A8CD5B2F14000100D72D10 /* Markdown */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 14A8CD5A2F14000100D72D10 /* XCRemoteSwiftPackageReference "swift-markdown" */;
+			productName = Markdown;
 		};
 		14F7DDE32ECB790400065422 /* SwiftSoup */ = {
 			isa = XCSwiftPackageProductDependency;

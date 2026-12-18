@@ -68,7 +68,7 @@ struct NodeCollectionView: View {
         let visibleTopics = blockManager.visible(topics)
 
         ForEach(visibleTopics) { topic in
-            TopicRow(topic: topic) {
+            TopicRow(topic: topic, onNavigate: { path.append($0) }) {
                 if userManager.token != nil {
                     path.append(Route.topicId(topic.id))
                 } else {

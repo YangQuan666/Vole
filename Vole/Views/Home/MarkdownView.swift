@@ -320,14 +320,14 @@ private enum VoleMarkdownLinkDestination {
         }
     }
 
-    var badgeTitle: String {
+    var previewKind: LocalizedStringKey? {
         switch self {
         case .topic:
-            return "话题"
+            return "主题"
         case .node:
             return "节点"
         case .external:
-            return "浏览器"
+            return nil
         }
     }
 
@@ -441,22 +441,6 @@ private struct MarkdownInternalLinkLabel<Label: View>: View {
     }
 }
 
-private struct MarkdownLinkDestinationBadge: View {
-    let destination: VoleMarkdownLinkDestination
-
-    var body: some View {
-        Label(destination.badgeTitle, systemImage: destination.systemImage)
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(destination.tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(
-                Capsule()
-                    .fill(destination.tint.opacity(0.12))
-            )
-    }
-}
-
 private enum MarkdownRenderBlockParser {
     private static let markdownLinkPattern =
         #"^\[([^\]]+)\]\((https?://[^)]+)\)$"#
@@ -544,9 +528,10 @@ private enum MarkdownRenderBlockParser {
     }
 }
 
-private struct MarkdownLinkPreviewCard: View {
+struct MarkdownLinkPreviewCard: View {
     let url: URL
     let title: String?
+    var onNavigate: ((Route) -> Void)? = nil
 
     @Environment(\.openURL) private var openURL
     @State private var preview: MarkdownLinkPreviewData?
@@ -556,6 +541,8 @@ private struct MarkdownLinkPreviewCard: View {
     private static let estimatedHeight: CGFloat = 196
     private static let previewImageHeight: CGFloat = 160
     private static let placeholderHeight: CGFloat = 100
+    private let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
     private var destination: VoleMarkdownLinkDestination {
         VoleMarkdownLinkDestination(url: url)
     }
@@ -578,10 +565,11 @@ private struct MarkdownLinkPreviewCard: View {
 
     private func linkButton(width: CGFloat) -> some View {
         Button {
-            openURL(url)
+            openDestination()
         } label: {
             VStack(alignment: .leading, spacing: 0) {
                 previewImage(width: width)
+                    .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(displayTitle)
@@ -591,15 +579,7 @@ private struct MarkdownLinkPreviewCard: View {
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
 
-                    Text(displayHost)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-
-                    MarkdownLinkDestinationBadge(
-                        destination: destination
-                    )
+                    linkMetadata
 
                     if let summary = preview?.summary, !summary.isEmpty {
                         Text(summary)
@@ -613,17 +593,58 @@ private struct MarkdownLinkPreviewCard: View {
                 .padding(14)
             }
             .frame(width: width, alignment: .leading)
-            .background(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .fill(Color(.secondarySystemBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+            .background(Color(.secondarySystemBackground), in: cardShape)
+            .overlay {
+                cardShape
                     .stroke(Color.primary.opacity(0.08), lineWidth: 1)
-            )
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .allowsHitTesting(false)
+            }
+            .clipShape(cardShape)
+            .contentShape(.interaction, cardShape)
         }
         .buttonStyle(.plain)
+    }
+
+    private var linkMetadata: some View {
+        let destination = self.destination
+
+        return HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(displayHost)
+                .truncationMode(.middle)
+
+            if let kind = destination.previewKind {
+                Text("·")
+                    .accessibilityHidden(true)
+                Text(kind)
+                    .fixedSize(horizontal: true, vertical: false)
+            }
+
+            Spacer(minLength: 4)
+
+            Image(systemName: destination.isInternal ? "chevron.forward" : "arrow.up.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .font(.subheadline)
+        .foregroundStyle(.secondary)
+        .lineLimit(1)
+    }
+
+    private func openDestination() {
+        guard let onNavigate else {
+            openURL(url)
+            return
+        }
+
+        switch destination {
+        case .topic(let id):
+            onNavigate(.topicId(id))
+        case .node(let name):
+            onNavigate(.nodeName(name))
+        case .external:
+            openURL.openPreferringInApp(url)
+        }
     }
 
     @ViewBuilder
@@ -697,7 +718,8 @@ private struct MarkdownLinkPreviewCard: View {
         isLoading = true
         defer { isLoading = false }
 
-        guard let metadata = try? await MarkdownLinkPreviewLoader.metadata(for: url) else {
+        guard let metadata = try? await MarkdownLinkPreviewLoader.metadata(for: url),
+              !Task.isCancelled else {
             return
         }
 
@@ -717,14 +739,28 @@ private struct MarkdownLinkPreviewData {
 private final class MarkdownLinkPreviewCache {
     static let shared = MarkdownLinkPreviewCache()
 
-    private var values: [URL: MarkdownLinkPreviewData] = [:]
+    private final class Entry {
+        let value: MarkdownLinkPreviewData
+
+        init(_ value: MarkdownLinkPreviewData) {
+            self.value = value
+        }
+    }
+
+    private let cache: NSCache<NSURL, Entry> = {
+        let cache = NSCache<NSURL, Entry>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 64 * 1024 * 1024
+        return cache
+    }()
 
     func value(for url: URL) -> MarkdownLinkPreviewData? {
-        values[url]
+        cache.object(forKey: url as NSURL)?.value
     }
 
     func insert(_ value: MarkdownLinkPreviewData, for url: URL) {
-        values[url] = value
+        let imageCost = value.image?.cgImage.map { $0.height * $0.bytesPerRow } ?? 0
+        cache.setObject(Entry(value), forKey: url as NSURL, cost: imageCost)
     }
 }
 
