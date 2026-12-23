@@ -12,8 +12,9 @@ struct NodeCollectionView: View {
     @Binding var path: NavigationPath
 
     @State var collection: NodeCollection
-    @State private var topics: [Topic] = []
-    @State private var isLoading = true
+    @State private var rows: [TopicFeedItem] = []
+    @State private var isLoading = false
+    @State private var hasAttemptedLoad = false
     @State private var loadErrorMessage: String?
 
     @StateObject private var nodeManager = NodeManager.shared
@@ -21,7 +22,7 @@ struct NodeCollectionView: View {
     @ObservedObject private var blockManager = BlockManager.shared
 
     private var showsLoadingState: Bool {
-        isLoading && topics.isEmpty
+        rows.isEmpty && (!hasAttemptedLoad || isLoading)
     }
 
     var body: some View {
@@ -54,7 +55,7 @@ struct NodeCollectionView: View {
         .navigationTitle(collection.name)
         .navigationBarTitleDisplayMode(.inline)
         .task {
-            if topics.isEmpty {
+            if !hasAttemptedLoad {
                 await loadTopics()
             }
         }
@@ -65,14 +66,14 @@ struct NodeCollectionView: View {
 
     @ViewBuilder
     private var topicRows: some View {
-        let visibleTopics = blockManager.visible(topics)
+        let visibleRows = rows.filter { !blockManager.isHidden($0.topic) }
 
-        ForEach(visibleTopics) { topic in
-            TopicRow(topic: topic, onNavigate: { path.append($0) }) {
+        ForEach(visibleRows) { row in
+            TopicRow(item: row, onNavigate: { path.append($0) }) {
                 if userManager.token != nil {
-                    path.append(Route.topicId(topic.id))
+                    path.append(Route.topicId(row.id))
                 } else {
-                    path.append(Route.topic(topic))
+                    path.append(Route.topic(row.topic))
                 }
             }
             .listRowInsets(
@@ -94,7 +95,7 @@ struct NodeCollectionView: View {
             }
             .listRowSeparator(.hidden)
             .listRowBackground(Color.clear)
-        } else if visibleTopics.isEmpty {
+        } else if visibleRows.isEmpty {
             ContentUnavailableView(
                 "暂无主题",
                 systemImage: "text.bubble",
@@ -188,6 +189,7 @@ struct NodeCollectionView: View {
 
     // 并发加载所有节点的 topics
     private func loadTopics() async {
+        guard !isLoading else { return }
         isLoading = true
         defer { isLoading = false }
         loadErrorMessage = nil
@@ -214,11 +216,19 @@ struct NodeCollectionView: View {
                     all += list
                 }
 
-                return all.sorted { ($0.created ?? 0) > ($1.created ?? 0) }
+                return all.sorted {
+                    ($0.created ?? 0, $0.id) > ($1.created ?? 0, $1.id)
+                }
             }
-            topics = sorted
+            let prepared = try await TopicFeedItem.prepare(
+                sorted, relativeTo: URL(string: SiteConfiguration.selectedBaseURL)
+            )
+            try Task.checkCancellation()
+            rows = prepared
+            hasAttemptedLoad = true
         } catch {
-            if error is CancellationError { return }
+            if error is CancellationError || Task.isCancelled { return }
+            hasAttemptedLoad = true
             loadErrorMessage = "加载主题失败，请检查网络连接后重试。"
         }
     }

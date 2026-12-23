@@ -3,9 +3,42 @@ import ImageIO
 import Markdown
 import UniformTypeIdentifiers
 
-struct TopicContentPreview {
-    struct Media: Identifiable, Equatable {
-        enum Kind {
+struct TopicFeedItem: Identifiable, Sendable {
+    let topic: Topic
+    let preview: TopicContentPreview?
+
+    var id: Int { topic.id }
+
+    static func prepare(
+        _ topics: [Topic],
+        relativeTo baseURL: URL?,
+        excluding existingIDs: Set<Int> = []
+    ) async throws -> [Self] {
+        let task = Task.detached(priority: .userInitiated) {
+            var seen = existingIDs
+            var items: [Self] = []
+            items.reserveCapacity(topics.count)
+            for topic in topics {
+                try Task.checkCancellation()
+                guard seen.insert(topic.id).inserted else { continue }
+                let preview = topic.content.flatMap {
+                    $0.isEmpty ? nil : TopicContentPreview.parse($0, relativeTo: baseURL)
+                }
+                items.append(Self(topic: topic, preview: preview))
+            }
+            return items
+        }
+        return try await withTaskCancellationHandler {
+            try await task.value
+        } onCancel: {
+            task.cancel()
+        }
+    }
+}
+
+struct TopicContentPreview: Sendable {
+    struct Media: Identifiable, Equatable, Sendable {
+        enum Kind: Sendable {
             case image
             case video
         }
@@ -17,7 +50,7 @@ struct TopicContentPreview {
         var id: URL { url }
     }
 
-    struct WebLink {
+    struct WebLink: Sendable {
         let url: URL
         let title: String?
     }
@@ -35,24 +68,7 @@ struct TopicContentPreview {
     let attachment: Attachment?
     let webLink: WebLink?
 
-    @MainActor private static let cache: NSCache<NSString, CachedPreview> = {
-        let cache = NSCache<NSString, CachedPreview>()
-        cache.countLimit = 200
-        cache.totalCostLimit = 2 * 1024 * 1024
-        return cache
-    }()
-
-    @MainActor static func cached(for content: String?, relativeTo baseURL: URL?) -> Self? {
-        guard let content, !content.isEmpty else { return nil }
-        let key = "\(baseURL?.absoluteString ?? "")\n\(content)" as NSString
-        if let cached = cache.object(forKey: key) {
-            return cached.preview
-        }
-
-        let preview = parse(content, relativeTo: baseURL)
-        cache.setObject(CachedPreview(preview), forKey: key, cost: content.utf8.count)
-        return preview
-    }
+    private static let supportedImageTypes = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
 
     static func parse(_ content: String, relativeTo baseURL: URL? = nil) -> Self {
         var builder = TopicPreviewBuilder(baseURL: baseURL)
@@ -66,12 +82,22 @@ struct TopicContentPreview {
         )
     }
 
-    private final class CachedPreview {
-        let preview: TopicContentPreview
+    static func remoteURL(_ destination: String?, relativeTo baseURL: URL?) -> URL? {
+        guard let destination, !destination.isEmpty,
+            let url = URL(string: destination, relativeTo: baseURL)?.absoluteURL,
+            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = url.host, !host.isEmpty
+        else { return nil }
+        return url
+    }
 
-        init(_ preview: TopicContentPreview) {
-            self.preview = preview
-        }
+    static func isImageURL(_ url: URL) -> Bool {
+        guard let type = UTType(filenameExtension: url.pathExtension.lowercased()) else { return false }
+        return isSupportedImageType(type)
+    }
+
+    fileprivate static func isSupportedImageType(_ type: UTType) -> Bool {
+        return type.conforms(to: .image) && supportedImageTypes.contains(type.identifier)
     }
 }
 
@@ -82,7 +108,6 @@ private struct TopicPreviewBuilder {
         case webPage
     }
 
-    private static let supportedImageTypes = Set(CGImageSourceCopyTypeIdentifiers() as? [String] ?? [])
     private static let linkDetector = try? NSDataDetector(
         types: NSTextCheckingResult.CheckingType.link.rawValue
     )
@@ -243,12 +268,7 @@ private struct TopicPreviewBuilder {
     }
 
     private func remoteURL(_ destination: String?) -> URL? {
-        guard let destination, !destination.isEmpty,
-            let url = URL(string: destination, relativeTo: baseURL)?.absoluteURL,
-            let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https",
-            let host = url.host, !host.isEmpty
-        else { return nil }
-        return url
+        TopicContentPreview.remoteURL(destination, relativeTo: baseURL)
     }
 
     private func linkKind(for url: URL) -> LinkKind {
@@ -257,7 +277,7 @@ private struct TopicPreviewBuilder {
         if ext == "m3u8" { return .media(.video) }
         guard !ext.isEmpty, let type = UTType(filenameExtension: ext) else { return .webPage }
         if type == .mpeg4Movie || type == .quickTimeMovie { return .media(.video) }
-        if type.conforms(to: .image), Self.supportedImageTypes.contains(type.identifier) {
+        if TopicContentPreview.isSupportedImageType(type) {
             return .media(.image)
         }
         if type.conforms(to: .pdf) { return .attachment(.pdf) }

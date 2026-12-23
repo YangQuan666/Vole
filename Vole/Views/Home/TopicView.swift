@@ -12,18 +12,17 @@ import QuickLook
 import SwiftUI
 
 struct TopicRow: View {
-    let topic: Topic
+    let item: TopicFeedItem
     let onNavigate: (Route) -> Void
     let onTap: () -> Void
 
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var selectedVideo: TopicContentPreview.Media?
 
+    private var topic: Topic { item.topic }
+
     var body: some View {
-        let preview = TopicContentPreview.cached(
-            for: topic.content,
-            relativeTo: URL(string: SiteConfiguration.selectedBaseURL)
-        )
+        let preview = item.preview
         let hasRichPreview = preview?.media != nil || preview?.attachment != nil || preview?.webLink != nil
 
         HStack(alignment: .top, spacing: 12) {
@@ -41,6 +40,7 @@ struct TopicRow: View {
 
                 if let preview, let media = preview.media {
                     mediaButton(media, preview: preview)
+                        .id(media.url)
                 } else if let attachment = preview?.attachment {
                     TopicAttachmentPreviewButton(attachment: attachment)
                         .id(attachment.url)
@@ -135,6 +135,8 @@ struct TopicRow: View {
             let url = URL(string: avatarURL)
         {
             KFImage(url)
+                .loadDiskFileSynchronously(false)
+                .backgroundDecode()
                 .placeholder {
                     Circle()
                         .fill(Color.gray.opacity(0.18))
@@ -394,8 +396,6 @@ private struct TopicMediaPreview: View {
     let summary: AttributedString?
     let additionalMediaCount: Int
 
-    @Environment(\.displayScale) private var displayScale
-
     var body: some View {
         Rectangle()
             .fill(Color(.tertiarySystemFill))
@@ -404,7 +404,9 @@ private struct TopicMediaPreview: View {
                 switch media.kind {
                 case .image:
                     GeometryReader { geometry in
-                        image(size: geometry.size)
+                        if geometry.size.width > 0, geometry.size.height > 0 {
+                            image(size: geometry.size)
+                        }
                     }
                 case .video:
                     Label("播放视频", systemImage: "play.circle.fill")
@@ -432,8 +434,11 @@ private struct TopicMediaPreview: View {
 
     private func image(size: CGSize) -> some View {
         KFImage(media.url)
-            .downsampling(size: size)
-            .scaleFactor(displayScale)
+            .setProcessor(TopicImageThumbnailProcessor(url: media.url))
+            .serialize(by: DefaultCacheSerializer.default)
+            .cacheOriginalImage()
+            .waitForCache()
+            .loadDiskFileSynchronously(false)
             .cancelOnDisappear(true)
             .placeholder {
                 Image(systemName: "photo")
@@ -509,11 +514,4 @@ private struct TopicVideoPlayerSheet: View {
             player = nil
         }
     }
-}
-
-#Preview {
-    //    let topic = ModelData().topics[0]
-    //    TopicRow(topic: topic, onNavigate: { _ in }) {
-    //
-    //    }
 }

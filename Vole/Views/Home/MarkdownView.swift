@@ -10,6 +10,7 @@ import Highlightr
 import ImageIO
 import Kingfisher
 import LinkPresentation
+import Markdown
 import MarkdownView
 import QuickLook
 import SwiftUI
@@ -22,7 +23,7 @@ enum LinkAction {
 }
 
 struct VoleMarkdownView: View {
-    @State var content: String
+    let content: String
     /// 引用类型，body 不读取其中的属性，打开和关闭预览时不会重新渲染整段内容。
     @State private var imagePreview = MarkdownImagePreviewState()
     @Environment(\.openURL) private var openURL
@@ -31,9 +32,10 @@ struct VoleMarkdownView: View {
     var onLinkAction: ((LinkAction) -> Void)?  // 统一处理链接事件
 
     var body: some View {
+        let baseURL = URL(string: SiteConfiguration.selectedBaseURL)
         let renderedBlocks = makeRenderedBlocks(content)
         let imageURLs = MarkdownImageCollector.imageURLs(
-            in: renderedBlocks.markdown
+            in: renderedBlocks.markdown, relativeTo: baseURL
         )
         let renderer = TappableMarkdownImageRenderer(
             imageURLs: imageURLs,
@@ -45,7 +47,7 @@ struct VoleMarkdownView: View {
                 _, block in
                 switch block {
                 case .markdown(let markdown):
-                    markdownBlock(markdown, renderer: renderer)
+                    markdownBlock(markdown, renderer: renderer, baseURL: baseURL)
                 case .linkPreview(let url, let title):
                     MarkdownLinkPreviewCard(url: url, title: title)
                 }
@@ -95,9 +97,12 @@ struct VoleMarkdownView: View {
     @ViewBuilder
     private func markdownBlock(
         _ markdown: String,
-        renderer: TappableMarkdownImageRenderer
+        renderer: TappableMarkdownImageRenderer,
+        baseURL: URL?
     ) -> some View {
-        MarkdownView(markdown)
+        MarkdownReader(markdown) { result in
+            MarkdownView(resolvingImages(in: result, relativeTo: baseURL))
+        }
             .markdownElementRenderer(.image(renderer, urlScheme: "http"))
             .markdownElementRenderer(.image(renderer, urlScheme: "https"))
             .markdownElementRenderer(
@@ -123,6 +128,19 @@ struct VoleMarkdownView: View {
             .padding(.top, 6, for: .h5)
             .padding(.top, 6, for: .h6)
             .textSelection(.enabled)
+    }
+
+    private func resolvingImages(
+        in result: MarkdownParseResult,
+        relativeTo baseURL: URL?
+    ) -> MarkdownParseResult {
+        guard let baseURL, result.sourceSnapshot.text.contains("![") else { return result }
+        var resolver = RemoteMarkdownImageResolver(baseURL: baseURL)
+        guard let document = resolver.visit(result.document) as? Markdown.Document,
+              resolver.didResolve else { return result }
+        var result = result
+        result.document = document
+        return result
     }
 
     private func handleOpenURL(_ url: URL) -> OpenURLAction.Result {
@@ -176,6 +194,21 @@ struct VoleMarkdownView: View {
 
         var seenURLs = Set<URL>()
         return urls.filter { seenURLs.insert($0).inserted }
+    }
+}
+
+private struct RemoteMarkdownImageResolver: MarkupRewriter {
+    let baseURL: URL
+    private(set) var didResolve = false
+
+    mutating func visitImage(_ image: Markdown.Image) -> (any Markup)? {
+        guard let url = TopicContentPreview.remoteURL(image.source, relativeTo: baseURL),
+              let source = image.source,
+              source != url.absoluteString else { return image }
+        didResolve = true
+        var image = image
+        image.source = url.absoluteString
+        return image
     }
 }
 
@@ -535,12 +568,7 @@ struct MarkdownLinkPreviewCard: View {
 
     @Environment(\.openURL) private var openURL
     @State private var preview: MarkdownLinkPreviewData?
-    @State private var isLoading = false
-    @State private var cardHeight = Self.estimatedHeight
-
-    private static let estimatedHeight: CGFloat = 196
     private static let previewImageHeight: CGFloat = 160
-    private static let placeholderHeight: CGFloat = 100
     private let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
 
     private var destination: VoleMarkdownLinkDestination {
@@ -548,51 +576,26 @@ struct MarkdownLinkPreviewCard: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = max(proxy.size.width, 0)
-            linkButton(width: width)
-                .onGeometryChange(for: CGFloat.self) { geometry in
-                    geometry.size.height
-                } action: { height in
-                    updateCardHeight(height)
-                }
-        }
-        .frame(height: cardHeight)
-        .task(id: url) {
-            await loadPreviewIfNeeded()
-        }
-    }
-
-    private func linkButton(width: CGFloat) -> some View {
         Button {
             openDestination()
         } label: {
             VStack(alignment: .leading, spacing: 0) {
-                previewImage(width: width)
+                previewImage
                     .allowsHitTesting(false)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text(displayTitle)
                         .font(.headline)
                         .foregroundStyle(.primary)
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
                         .truncationMode(.tail)
                         .multilineTextAlignment(.leading)
 
                     linkMetadata
-
-                    if let summary = preview?.summary, !summary.isEmpty {
-                        Text(summary)
-                            .font(.footnote)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(3)
-                            .truncationMode(.middle)
-                            .multilineTextAlignment(.leading)
-                    }
                 }
                 .padding(14)
             }
-            .frame(width: width, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background(Color(.secondarySystemBackground), in: cardShape)
             .overlay {
                 cardShape
@@ -603,6 +606,9 @@ struct MarkdownLinkPreviewCard: View {
             .contentShape(.interaction, cardShape)
         }
         .buttonStyle(.plain)
+        .task(id: url) {
+            await loadPreviewIfNeeded()
+        }
     }
 
     private var linkMetadata: some View {
@@ -628,7 +634,7 @@ struct MarkdownLinkPreviewCard: View {
         }
         .font(.subheadline)
         .foregroundStyle(.secondary)
-        .lineLimit(1)
+        .lineLimit(1, reservesSpace: true)
     }
 
     private func openDestination() {
@@ -647,45 +653,33 @@ struct MarkdownLinkPreviewCard: View {
         }
     }
 
-    @ViewBuilder
-    private func previewImage(width: CGFloat) -> some View {
-        if let image = preview?.image {
-            Image(uiImage: image)
-                .resizable()
-                .aspectRatio(contentMode: .fill)
-                .frame(width: width, height: Self.previewImageHeight)
-                .clipped()
-        } else {
-            ZStack {
-                LinearGradient(
-                    colors: [
-                        Color.accentColor.opacity(0.20),
-                        Color.accentColor.opacity(0.08),
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-
-                VStack(spacing: 10) {
-                    Image(systemName: "link")
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Color.accentColor)
-
-                    if isLoading {
-                        ProgressView()
-                            .controlSize(.small)
-                    }
+    private var previewImage: some View {
+        LinearGradient(
+            colors: [Color.accentColor.opacity(0.20), Color.accentColor.opacity(0.08)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .frame(height: Self.previewImageHeight)
+        .overlay {
+            if let image = preview?.image {
+                if preview?.isIcon == true {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 32, height: 32)
+                } else {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
                 }
+            } else {
+                Image(systemName: "link")
+                    .font(.system(size: 24, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
             }
-            .frame(width: width, height: Self.placeholderHeight)
         }
-    }
-
-    private func updateCardHeight(_ height: CGFloat) {
-        guard height > 0, abs(cardHeight - height) > 0.5 else {
-            return
-        }
-        cardHeight = height
+        .clipped()
+        .accessibilityHidden(true)
     }
 
     private var displayTitle: String {
@@ -715,24 +709,22 @@ struct MarkdownLinkPreviewCard: View {
             return
         }
 
-        isLoading = true
-        defer { isLoading = false }
-
-        guard let metadata = try? await MarkdownLinkPreviewLoader.metadata(for: url),
-              !Task.isCancelled else {
-            return
+        preview = nil
+        // Give rapidly scrolling feed cells a chance to disappear before starting a fetch.
+        if onNavigate != nil {
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
         }
-
-        MarkdownLinkPreviewCache.shared.insert(metadata, for: url)
-        preview = metadata
+        let value = await MarkdownLinkPreviewCache.shared.load(for: url)
+        guard !Task.isCancelled else { return }
+        preview = value
     }
 }
 
 private struct MarkdownLinkPreviewData {
     let title: String?
     let host: String?
-    let summary: String?
     let image: UIImage?
+    let isIcon: Bool
 }
 
 @MainActor
@@ -753,12 +745,45 @@ private final class MarkdownLinkPreviewCache {
         cache.totalCostLimit = 64 * 1024 * 1024
         return cache
     }()
+    private let failed = NSCache<NSURL, NSDate>()
+    private var inFlight: [URL: Task<MarkdownLinkPreviewData?, Never>] = [:]
+    private let concurrentLoadLimit = 3
+
+    private init() {
+        failed.countLimit = 64
+    }
 
     func value(for url: URL) -> MarkdownLinkPreviewData? {
         cache.object(forKey: url as NSURL)?.value
     }
 
-    func insert(_ value: MarkdownLinkPreviewData, for url: URL) {
+    func load(for url: URL) async -> MarkdownLinkPreviewData? {
+        while !Task.isCancelled {
+            if let value = value(for: url) { return value }
+            if let until = failed.object(forKey: url as NSURL), (until as Date) > .now { return nil }
+            if let request = inFlight[url] { return await request.value }
+            if inFlight.count >= concurrentLoadLimit, let pending = inFlight.values.first {
+                _ = await pending.value
+                continue
+            }
+
+            let request = Task {
+                let result = try? await MarkdownLinkPreviewLoader.metadata(for: url)
+                if let result {
+                    insert(result, for: url)
+                } else {
+                    failed.setObject(Date.now.addingTimeInterval(60) as NSDate, forKey: url as NSURL)
+                }
+                inFlight[url] = nil
+                return result
+            }
+            inFlight[url] = request
+            return await request.value
+        }
+        return nil
+    }
+
+    private func insert(_ value: MarkdownLinkPreviewData, for url: URL) {
         let imageCost = value.image?.cgImage.map { $0.height * $0.bytesPerRow } ?? 0
         cache.setObject(Entry(value), forKey: url as NSURL, cost: imageCost)
     }
@@ -767,36 +792,45 @@ private final class MarkdownLinkPreviewCache {
 private enum MarkdownLinkPreviewLoader {
     static func metadata(for url: URL) async throws -> MarkdownLinkPreviewData {
         let provider = LPMetadataProvider()
+        provider.timeout = 10
         let metadata = try await provider.startFetchingMetadata(for: url)
 
-        let primaryImage = await loadImage(from: metadata.imageProvider)
+        let primaryImage = await loadImage(from: metadata.imageProvider, maxPixelSize: 1120)
         let resolvedImage: UIImage?
         if let primaryImage {
             resolvedImage = primaryImage
         } else {
-            resolvedImage = await loadImage(from: metadata.iconProvider)
+            resolvedImage = await loadImage(from: metadata.iconProvider, maxPixelSize: 96)
         }
         let resolvedURL = metadata.originalURL ?? metadata.url ?? url
 
         return MarkdownLinkPreviewData(
             title: metadata.title,
             host: resolvedURL.host,
-            summary: metadata.url?.absoluteString,
-            image: resolvedImage
+            image: resolvedImage,
+            isIcon: primaryImage == nil
         )
     }
 
-    private static func loadImage(from provider: NSItemProvider?) async -> UIImage? {
+    private static func loadImage(from provider: NSItemProvider?, maxPixelSize: Int) async -> UIImage? {
         guard let provider else { return nil }
-
-        if provider.canLoadObject(ofClass: UIImage.self) {
-            return try? await loadObject(from: provider)
-        }
 
         if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
            let data = try? await loadData(from: provider),
-           let image = UIImage(data: data) {
-            return image
+           let source = CGImageSourceCreateWithData(data as CFData, nil),
+           let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+               kCGImageSourceCreateThumbnailFromImageAlways: true,
+               kCGImageSourceCreateThumbnailWithTransform: true,
+               kCGImageSourceShouldCacheImmediately: true,
+               kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+           ] as CFDictionary) {
+            return UIImage(cgImage: thumbnail)
+        }
+
+        if provider.canLoadObject(ofClass: UIImage.self),
+           let image = try? await loadObject(from: provider) {
+            let edge = CGFloat(maxPixelSize)
+            return await image.byPreparingThumbnail(ofSize: CGSize(width: edge, height: edge))
         }
 
         return nil
@@ -871,6 +905,7 @@ private struct TappableMarkdownImage: View {
         self.openImagePreview = openImagePreview
         _imageSize = State(
             initialValue: MarkdownImageMetadata.cachedSize(for: url)
+                ?? TopicImageThumbnailProcessor(url: url).cachedImage()?.size
         )
     }
 
@@ -940,6 +975,7 @@ private struct TappableMarkdownImage: View {
 
     private var animatedImage: some View {
         KFAnimatedImage(url)
+            .loadDiskFileSynchronously(false)
             .configure { view in
                 view.autoPlayAnimatedImage = true
                 view.repeatCount = .infinite
@@ -957,6 +993,8 @@ private struct TappableMarkdownImage: View {
 
     private var staticImage: some View {
         KFImage(url)
+            .loadDiskFileSynchronously(false)
+            .backgroundDecode()
             .placeholder {
                 imagePlaceholder
             }
@@ -967,9 +1005,17 @@ private struct TappableMarkdownImage: View {
             .aspectRatio(contentMode: .fit)
     }
 
+    @ViewBuilder
     private var imagePlaceholder: some View {
-        ProgressView()
-            .frame(width: 44, height: 44)
+        if aspectRatio != nil,
+           let thumbnail = TopicImageThumbnailProcessor(url: url).cachedImage() {
+            Image(uiImage: thumbnail)
+                .resizable()
+                .scaledToFit()
+        } else {
+            ProgressView()
+                .frame(width: 44, height: 44)
+        }
     }
 
     private func handleImageLoaded(_ result: RetrieveImageResult, preserveExistingSize: Bool) {
@@ -1001,9 +1047,13 @@ private struct HorizontalScrollableMarkdownTableStyle: MarkdownTableStyle {
     }
 }
 
-private enum MarkdownImageMetadata {
+enum MarkdownImageMetadata {
     // NSCache synchronizes its own reads and writes.
-    nonisolated(unsafe) private static let sizeCache = NSCache<NSURL, NSValue>()
+    nonisolated(unsafe) private static let sizeCache: NSCache<NSURL, NSValue> = {
+        let cache = NSCache<NSURL, NSValue>()
+        cache.countLimit = 512
+        return cache
+    }()
 
     static func cachedSize(for url: URL) -> CGSize? {
         if let size = sizeCache.object(forKey: url as NSURL)?.cgSizeValue {
@@ -1153,11 +1203,7 @@ private extension URL {
     }
 
     var looksLikeImageURL: Bool {
-        let normalized = absoluteString.lowercased()
-        return normalized.range(
-            of: #"\.(png|jpg|jpeg|gif|webp|bmp|tiff)(\?.*)?$"#,
-            options: .regularExpression
-        ) != nil
+        TopicContentPreview.isImageURL(self)
     }
 
     var v2exTopicID: Int? {
@@ -1199,7 +1245,7 @@ private extension String {
 }
 
 private enum MarkdownImageCollector {
-    static func imageURLs(in markdown: String) -> [URL] {
+    static func imageURLs(in markdown: String, relativeTo baseURL: URL?) -> [URL] {
         guard let regex = try? NSRegularExpression(
             pattern: #"!\[[^\]]*\]\(([^)]+)\)"#
         ) else {
@@ -1218,7 +1264,7 @@ private enum MarkdownImageCollector {
             let rawURL = nsMarkdown
                 .substring(with: match.range(at: 1))
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            return URL(string: rawURL)
+            return TopicContentPreview.remoteURL(rawURL, relativeTo: baseURL)
         }
     }
 }
@@ -1230,8 +1276,6 @@ private struct MarkdownContentFormatter {
         #"(!?\[(?:[^\[\]]|\[[^\]]*\])*\])\(\s*(https?://[^)\s]+)\s*\)"#
     private let urlPattern =
         #"https?://[^\s<>()\[\]{}]+"#
-    private let imageURLPattern =
-        #"(?i)^https?://\S+\.(?:png|jpg|jpeg|gif|webp|bmp|tiff)(?:\?\S*)?$"#
 
     func format(_ content: String) -> (markdown: String, mentions: [String]) {
         var mentions: [String] = []
@@ -1393,14 +1437,13 @@ private struct MarkdownContentFormatter {
     }
 
     private func markdownLink(for url: String) -> String {
-        if url.range(of: imageURLPattern, options: .regularExpression) != nil {
-            return "![image](\(url))"
-        }
-        if let parsedURL = URL(string: url),
-            let internalTitle = VoleMarkdownLinkDestination(url: parsedURL)
-                .internalTitle
-        {
-            return "[\(internalTitle)](\(url))"
+        if let parsedURL = URL(string: url) {
+            if parsedURL.looksLikeImageURL {
+                return "![image](\(url))"
+            }
+            if let internalTitle = VoleMarkdownLinkDestination(url: parsedURL).internalTitle {
+                return "[\(internalTitle)](\(url))"
+            }
         }
         return "[\(url)](\(url))"
     }

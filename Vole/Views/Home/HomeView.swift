@@ -10,10 +10,10 @@ import SwiftUI
 struct HomeView: View {
 
     @Binding var selection: HomeFeed
-    @State private var topicsByFeed: [HomeFeed: [Topic]] = [:]
+    @State private var rowsByFeed: [HomeFeed: [TopicFeedItem]] = [:]
     @State private var feedErrors: [HomeFeed: String] = [:]
     @State private var showProfile = false
-    @State private var loadingFeeds: Set<HomeFeed> = []
+    @State private var feedRequests: [HomeFeed: UUID] = [:]
     @StateObject private var latestTopics = LatestTopicsStore()
 
     @ObservedObject private var userManager = UserManager.shared
@@ -30,10 +30,10 @@ struct HomeView: View {
         NavigationStack(path: $navManager.homePath) {
             HomeFeedPage(
                 collections: collectionManager.collections,
-                topics: feed == .latest ? latestTopics.topics : topicsByFeed[feed],
+                rows: feed == .latest ? latestTopics.rows : rowsByFeed[feed],
                 isLoading: feed == .latest
                     ? latestTopics.isLoading
-                    : loadingFeeds.contains(feed),
+                    : feedRequests[feed] != nil,
                 hasMore: feed == .latest && latestTopics.hasMore,
                 loadMoreID: latestTopics.contentVersion,
                 errorMessage: feed == .latest
@@ -115,12 +115,18 @@ struct HomeView: View {
             .onAppear {
                 ensureVisibleSelection()
             }
-            .task(id: HomeFeedLoadContext(feed: feed, token: latestToken)) {
-                latestTopics.updateToken(latestToken)
-                await loadTopicsIfNeeded(for: feed)
+            .onChange(
+                of: HomeFeedLoadContext(feed: feed, token: latestToken), initial: true
+            ) { _, context in
+                latestTopics.updateToken(context.token)
+                Task { await loadTopicsIfNeeded(for: context.feed) }
             }
             .onChange(of: collectionManager.customCollections) { _, value in
-                topicsByFeed = topicsByFeed.filter { key, _ in
+                feedRequests = feedRequests.filter { key, _ in
+                    if case .collection = key { return false }
+                    return true
+                }
+                rowsByFeed = rowsByFeed.filter { key, _ in
                     if case .collection = key { return false }
                     return true
                 }
@@ -176,8 +182,7 @@ struct HomeView: View {
             await latestTopics.loadIfNeeded()
             return
         }
-        guard topicsByFeed[feed] == nil || topicsByFeed[feed]?.isEmpty == true
-        else { return }
+        guard rowsByFeed[feed] == nil else { return }
         await loadTopics(for: feed)
     }
 
@@ -187,21 +192,31 @@ struct HomeView: View {
             await latestTopics.refresh()
             return
         }
-        guard !loadingFeeds.contains(feed) else { return }
+        guard feedRequests[feed] == nil else { return }
         guard let action = action(for: feed) else {
             ensureVisibleSelection()
             return
         }
-        loadingFeeds.insert(feed)
-        defer { loadingFeeds.remove(feed) }
+        let requestID = UUID()
+        feedRequests[feed] = requestID
+        defer {
+            if feedRequests[feed] == requestID {
+                feedRequests[feed] = nil
+            }
+        }
         feedErrors[feed] = nil
         do {
             let result = try await action()
-            topicsByFeed[feed] = result ?? []
+            let rows = try await TopicFeedItem.prepare(
+                result ?? [], relativeTo: URL(string: SiteConfiguration.selectedBaseURL)
+            )
+            guard feedRequests[feed] == requestID, !Task.isCancelled else { return }
+            rowsByFeed[feed] = rows
         } catch {
-            if error is CancellationError { return }
-            if topicsByFeed[feed] == nil {
-                topicsByFeed[feed] = []
+            guard feedRequests[feed] == requestID,
+                  !(error is CancellationError), !Task.isCancelled else { return }
+            if rowsByFeed[feed] == nil {
+                rowsByFeed[feed] = []
             }
             feedErrors[feed] = error.localizedDescription
         }
@@ -251,7 +266,9 @@ struct HomeView: View {
             for try await list in group {
                 all.append(contentsOf: list)
             }
-            return all.sorted { ($0.created ?? 0) > ($1.created ?? 0) }
+            return all.sorted {
+                ($0.created ?? 0, $0.id) > ($1.created ?? 0, $1.id)
+            }
         }
     }
 }
@@ -331,7 +348,7 @@ private struct HomeNodeCollectionBar: View {
 
 private struct HomeFeedPage: View {
     let collections: [NodeCollection]
-    let topics: [Topic]?
+    let rows: [TopicFeedItem]?
     let isLoading: Bool
     let hasMore: Bool
     let loadMoreID: Int
@@ -345,16 +362,16 @@ private struct HomeFeedPage: View {
     @ObservedObject private var blockManager = BlockManager.shared
 
     private var showsLoadingState: Bool {
-        guard let topics else { return true }
-        return topics.isEmpty && isLoading
+        guard let rows else { return true }
+        return rows.isEmpty && isLoading
     }
 
     var body: some View {
         List {
             collectionBarListRow
 
-            if let topics, !topics.isEmpty {
-                topicRows(topics)
+            if let rows, !rows.isEmpty {
+                topicRows(rows)
             } else if !showsLoadingState {
                 emptyStateRow
             }
@@ -375,10 +392,10 @@ private struct HomeFeedPage: View {
     }
 
     @ViewBuilder
-    private func topicRows(_ topics: [Topic]) -> some View {
-        ForEach(blockManager.visible(topics)) { topic in
-            TopicRow(topic: topic, onNavigate: onNavigate) {
-                onSelectTopic(topic)
+    private func topicRows(_ rows: [TopicFeedItem]) -> some View {
+        ForEach(rows.filter { !blockManager.isHidden($0.topic) }) { row in
+            TopicRow(item: row, onNavigate: onNavigate) {
+                onSelectTopic(row.topic)
             }
             .listRowInsets(
                 EdgeInsets(
@@ -467,9 +484,10 @@ private struct HomeFeedLoadMore: View {
         ProgressView()
             .frame(maxWidth: .infinity)
             .onScrollVisibilityChange { isVisible = $0 }
-            .task(id: isVisible ? contentVersion : nil) {
-                guard isVisible else { return }
-                await onLoad()
+            .onChange(of: isVisible ? contentVersion : nil) { _, visibleVersion in
+                guard visibleVersion != nil else { return }
+                // Once started, a page load should finish even if the footer scrolls away.
+                Task { await onLoad() }
             }
     }
 }

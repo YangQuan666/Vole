@@ -67,7 +67,7 @@ struct LatestTopicsTests {
         await store.loadMore()
         await store.loadMore()
         #expect(pages == [1, 2])
-        #expect(store.topics?.map(\.id) == [3, 2, 1])
+        #expect(store.rows?.map(\.id) == [3, 2, 1])
         #expect(store.currentPage == 2)
         #expect(!store.hasMore)
     }
@@ -83,7 +83,7 @@ struct LatestTopicsTests {
         await store.loadMore()
         await store.loadMore()
         #expect(pages == [1, 2])
-        #expect(store.topics?.map(\.id) == [3])
+        #expect(store.rows?.map(\.id) == [3])
         #expect(!store.hasMore)
     }
 
@@ -98,13 +98,13 @@ struct LatestTopicsTests {
         await store.refresh()
         await store.loadMore()
         #expect(store.currentPage == 1)
-        #expect(store.topics?.map(\.id) == [3, 2])
+        #expect(store.rows?.map(\.id) == [3, 2])
         #expect(store.errorMessage != nil)
         #expect(store.hasMore)
         await store.retry()
         #expect(pages == [1, 2, 2])
         #expect(store.currentPage == 2)
-        #expect(store.topics?.map(\.id) == [3, 2, 1])
+        #expect(store.rows?.map(\.id) == [3, 2, 1])
         #expect(store.errorMessage == nil)
     }
 
@@ -124,7 +124,7 @@ struct LatestTopicsTests {
         #expect(store.errorMessage != nil)
         await store.retry()
         #expect(pages == [1, 2, 1, 1])
-        #expect(store.topics?.map(\.id) == [9])
+        #expect(store.rows?.map(\.id) == [9])
         #expect(store.currentPage == 1)
     }
 
@@ -139,11 +139,11 @@ struct LatestTopicsTests {
         }
         store.updateToken("account-a")
         await store.loadIfNeeded()
-        #expect(store.topics?.isEmpty == true)
+        #expect(store.rows?.isEmpty == true)
         #expect(store.errorMessage == "Invalid token")
         #expect(!store.isLoading)
         await store.retry()
-        #expect(store.topics?.map(\.id) == [1])
+        #expect(store.rows?.map(\.id) == [1])
         #expect(store.errorMessage == nil)
     }
 
@@ -163,7 +163,7 @@ struct LatestTopicsTests {
         await refresh.value
         #expect(store.hasMore)
         #expect(store.currentPage == 1)
-        #expect(store.topics?.map(\.id) == [3])
+        #expect(store.rows?.map(\.id) == [3])
         #expect(store.errorMessage == nil)
         #expect(!store.isLoading)
 
@@ -172,7 +172,7 @@ struct LatestTopicsTests {
         #expect(next.page == 2)
         next.succeed(try latestPage([2], pages: 3))
         await more.value
-        #expect(store.topics?.map(\.id) == [3, 2])
+        #expect(store.rows?.map(\.id) == [3, 2])
     }
 
     @Test func refreshDiscardsOldPageAndConcurrentLoadMoreDoesNotDuplicateRequest() async throws {
@@ -194,10 +194,10 @@ struct LatestTopicsTests {
         oldPage.succeed(try latestPage([2], pages: 3))
         await more.value
         #expect(store.isLoading)
-        #expect(store.topics?.map(\.id) == [3])
+        #expect(store.rows?.map(\.id) == [3])
         freshPage.succeed(try latestPage([9], pages: 2))
         await refresh.value
-        #expect(store.topics?.map(\.id) == [9])
+        #expect(store.rows?.map(\.id) == [9])
         #expect(store.currentPage == 1)
         #expect(!store.isLoading)
     }
@@ -210,18 +210,18 @@ struct LatestTopicsTests {
         let oldRequest = await pending.nextRequest()
         #expect(oldRequest.token == "account-a")
         store.updateToken("account-b")
-        #expect(store.topics == nil)
+        #expect(store.rows == nil)
         #expect(store.currentPage == 0)
         let fresh = Task { await store.refresh() }
         let freshRequest = await pending.nextRequest()
         #expect(freshRequest.token == "account-b")
         oldRequest.succeed(try latestPage([1], pages: 2))
         await old.value
-        #expect(store.topics == nil)
+        #expect(store.rows == nil)
         #expect(store.isLoading)
         freshRequest.succeed(try latestPage([2], pages: 2))
         await fresh.value
-        #expect(store.topics?.map(\.id) == [2])
+        #expect(store.rows?.map(\.id) == [2])
 
         store.updateToken(nil)
         let guest = Task { await store.refresh() }
@@ -230,7 +230,7 @@ struct LatestTopicsTests {
         #expect(guestRequest.page == 1)
         guestRequest.succeed(try latestPage([3], pages: nil))
         await guest.value
-        #expect(store.topics?.map(\.id) == [3])
+        #expect(store.rows?.map(\.id) == [3])
         #expect(!store.hasMore)
     }
 }

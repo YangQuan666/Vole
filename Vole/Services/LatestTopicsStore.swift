@@ -5,7 +5,7 @@ import Foundation
 final class LatestTopicsStore: ObservableObject {
     typealias PageLoader = (Int, String?) async throws -> Response<[Topic]>?
 
-    @Published private(set) var topics: [Topic]?
+    @Published private(set) var rows: [TopicFeedItem]?
     @Published private(set) var isLoading = false
     @Published private(set) var hasMore = false
     @Published private(set) var errorMessage: String?
@@ -28,7 +28,7 @@ final class LatestTopicsStore: ObservableObject {
         guard token != value else { return }
         token = value
         requestID = nil
-        topics = nil
+        rows = nil
         currentPage = 0
         hasMore = false
         isLoading = false
@@ -37,7 +37,7 @@ final class LatestTopicsStore: ObservableObject {
     }
 
     func loadIfNeeded() async {
-        guard topics == nil, !isLoading else { return }
+        guard rows == nil, !isLoading else { return }
         await refresh()
     }
 
@@ -79,9 +79,17 @@ final class LatestTopicsStore: ObservableObject {
                 )
             }
 
-            var seen = Set<Int>()
-            let combined = page == 1 ? pageTopics : (topics ?? []) + pageTopics
-            topics = combined.filter { seen.insert($0.id).inserted }
+            let existing = page == 1 ? [] : rows ?? []
+            let newRows = try await TopicFeedItem.prepare(
+                pageTopics,
+                relativeTo: URL(string: SiteConfiguration.selectedBaseURL),
+                excluding: Set(existing.map(\.id))
+            )
+            try Task.checkCancellation()
+            guard requestID == id else { return }
+            if page == 1 || !newRows.isEmpty {
+                rows = existing + newRows
+            }
             currentPage = page
             hasMore = token != nil && !pageTopics.isEmpty
                 && (response.pagination.map { page < $0.pages } ?? true)
@@ -89,7 +97,7 @@ final class LatestTopicsStore: ObservableObject {
         } catch {
             guard requestID == id else { return }
             if error is CancellationError || Task.isCancelled { return }
-            if topics == nil { topics = [] }
+            if rows == nil { rows = [] }
             errorMessage = error.localizedDescription
             failedPage = page
         }

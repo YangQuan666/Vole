@@ -12,7 +12,7 @@ import SwiftUI
 struct NodeDetailView: View {
     var nodeName: String? = nil
     @State var node: Node?
-    @State private var topics: [Topic] = []
+    @State private var rows: [TopicFeedItem] = []
     @State private var pagination: Pagination? = nil
     @State private var currentPage = 1
     @State private var isNodeLoading = false
@@ -34,6 +34,9 @@ struct NodeDetailView: View {
         ZStack {
             if let node = node {
                 List {
+                    let visibleRows = rows.filter { !blockManager.isHidden($0.topic) }
+                    let lastVisibleID = visibleRows.last?.id
+
                     nodeProfileHeader(node)
                         .listRowInsets(
                             EdgeInsets(
@@ -58,17 +61,17 @@ struct NodeDetailView: View {
                         .listRowSeparator(.hidden)
                         .listRowBackground(Color.clear)
 
-                    if !blockManager.visible(topics).isEmpty {
-                        ForEach(blockManager.visible(topics)) { topic in
-                            TopicRow(topic: topic, onNavigate: { path.append($0) }) {
+                    if !visibleRows.isEmpty {
+                        ForEach(visibleRows) { row in
+                            TopicRow(item: row, onNavigate: { path.append($0) }) {
                                 if userManager.token != nil {
-                                    path.append(Route.topicId(topic.id))
+                                    path.append(Route.topicId(row.id))
                                 } else {
-                                    path.append(Route.topic(topic))
+                                    path.append(Route.topic(row.topic))
                                 }
                             }
                             .onAppear {
-                                if topic.id == blockManager.visible(topics).last?.id {
+                                if row.id == lastVisibleID {
                                     Task { await loadNextPageIfNeeded() }
                                 }
                             }
@@ -448,7 +451,7 @@ struct NodeDetailView: View {
     }
 
     private func topicsSectionHeader(for node: Node) -> some View {
-        let count = node.topics ?? topics.count
+        let count = node.topics ?? rows.count
 
         return HStack(spacing: 8) {
             Image(systemName: "doc.text.fill")
@@ -549,7 +552,7 @@ struct NodeDetailView: View {
 
     @ViewBuilder
     private var footerView: some View {
-        if isTopicLoading && !topics.isEmpty {
+        if isTopicLoading && !rows.isEmpty {
             HStack(spacing: 8) {
                 ProgressView()
                     .controlSize(.small)
@@ -561,7 +564,7 @@ struct NodeDetailView: View {
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity, alignment: .center)
             .textCase(nil)
-        } else if userManager.token == nil && !topics.isEmpty {
+        } else if userManager.token == nil && !rows.isEmpty {
             HStack(spacing: 6) {
                 Image(systemName: "lock")
                     .imageScale(.small)
@@ -603,7 +606,7 @@ struct NodeDetailView: View {
     }
 
     func loadTopicsIfNeeded(for name: String) async {
-        guard topics.isEmpty else { return }
+        guard rows.isEmpty else { return }
         await reloadTopics(for: name)
     }
 
@@ -679,11 +682,13 @@ struct NodeDetailView: View {
                 nodeName: name
             )
             if let t = response {
-                await MainActor.run {
-                    self.topics = NodeTopicPagination.unique(t)
-                    self.pagination = nil
-                    self.currentPage = 1
-                }
+                let prepared = try await TopicFeedItem.prepare(
+                    t, relativeTo: URL(string: SiteConfiguration.selectedBaseURL)
+                )
+                try Task.checkCancellation()
+                rows = prepared
+                pagination = nil
+                currentPage = 1
             }
         } catch {
             if error is CancellationError { return }
@@ -703,18 +708,16 @@ struct NodeDetailView: View {
                 page: page
             )
             if let r = response, r.success, let t = r.result {
-                await MainActor.run {
-                    if page == 1 {
-                        self.topics = NodeTopicPagination.unique(t)
-                    } else {
-                        self.topics = NodeTopicPagination.appendingUnique(
-                            t,
-                            to: self.topics
-                        )
-                    }
-                    self.pagination = r.pagination
-                    self.currentPage = page
-                }
+                let existing = page == 1 ? [] : rows
+                let prepared = try await TopicFeedItem.prepare(
+                    t,
+                    relativeTo: URL(string: SiteConfiguration.selectedBaseURL),
+                    excluding: Set(existing.map(\.id))
+                )
+                try Task.checkCancellation()
+                rows = existing + prepared
+                pagination = r.pagination
+                currentPage = page
             }
         } catch {
             if error is CancellationError { return }
@@ -744,17 +747,6 @@ struct NodeDetailView: View {
             print("HTML 解析失败: \(error)")
             return ""
         }
-    }
-}
-
-enum NodeTopicPagination {
-    static func unique(_ topics: [Topic]) -> [Topic] {
-        appendingUnique(topics, to: [])
-    }
-
-    static func appendingUnique(_ page: [Topic], to topics: [Topic]) -> [Topic] {
-        var knownIDs = Set<Int>()
-        return (topics + page).filter { knownIDs.insert($0.id).inserted }
     }
 }
 
