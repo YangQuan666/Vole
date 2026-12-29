@@ -100,7 +100,7 @@ struct NotifyRowView: View {
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .fill(Color.primary.opacity(0.04))
                         )
                 }
@@ -109,26 +109,31 @@ struct NotifyRowView: View {
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .fill(Color(.secondarySystemBackground))
+            cardShape
+                .fill(Color(.secondarySystemGroupedBackground))
                 .overlay {
                     if !isRead {
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                        cardShape
                             .fill(Color.accentColor.opacity(0.06))
                     }
                 }
         }
         .overlay(
-            RoundedRectangle(cornerRadius: 18, style: .continuous)
+            cardShape
                 .stroke(
                     isRead
                         ? Color.primary.opacity(0.06)
                         : Color.accentColor.opacity(0.22),
-                    lineWidth: 1
+                    lineWidth: isRead ? 0.5 : 1
                 )
         )
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(cardShape)
+        .contentShape(cardShape)
+        .shadow(color: Color.black.opacity(0.04), radius: 8, y: 2)
+    }
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
     }
 
     private func kindBadge(_ parsed: ParsedNotification) -> some View {
@@ -175,7 +180,7 @@ struct NotifyRowView: View {
                     .overlay {
                         Circle()
                             .stroke(
-                                Color(.secondarySystemBackground),
+                                Color(.secondarySystemGroupedBackground),
                                 lineWidth: 2
                             )
                     }

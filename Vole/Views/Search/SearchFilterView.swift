@@ -32,43 +32,52 @@ struct SearchNodeFilterSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 12) {
-                searchField
-                contentView
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 12)
-            .navigationTitle("筛选节点")
-            .navigationBarTitleDisplayMode(.inline)
-            .task {
-                if nodeManager.nodes.isEmpty {
-                    await nodeManager.refreshNodes(force: false)
+            contentView
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .modifier(
+                    NodeFilterSearchFieldModifier(
+                        text: $tempNodeName,
+                        isFocused: $isNodeFieldFocused
+                    )
+                )
+                .onSubmit(of: .search) {
+                    applyNodeSelection(submittedNodeName)
                 }
-                refreshSuggestionState()
-                isNodeFieldFocused = true
-            }
-            .onChange(of: tempNodeName) { _, _ in
-                refreshSuggestionState()
-            }
-            .onChange(of: nodeManager.nodes) { _, _ in
-                refreshSuggestionState()
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("取消") {
-                        onCancel()
+                .navigationTitle("筛选节点")
+                .navigationBarTitleDisplayMode(.inline)
+                .task {
+                    if nodeManager.nodes.isEmpty {
+                        await nodeManager.refreshNodes(force: false)
                     }
+                    refreshSuggestionState()
+                    isNodeFieldFocused = true
                 }
-
-                if hasActiveNodeFilter {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("清除") {
-                            clearAndDismiss()
+                .onChange(of: tempNodeName) { _, _ in
+                    refreshSuggestionState()
+                }
+                .onChange(of: nodeManager.nodes) { _, _ in
+                    refreshSuggestionState()
+                }
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") {
+                            onCancel()
                         }
-                        .tint(.red)
+                    }
+
+                    if hasActiveNodeFilter {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("清除") {
+                                clearAndDismiss()
+                            }
+                            .tint(.red)
+                        }
                     }
                 }
-            }
         }
     }
 
@@ -89,40 +98,6 @@ struct SearchNodeFilterSheet: View {
         case .suggestions:
             suggestionsList
         }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-
-            TextField("搜索节点名称或别名", text: $tempNodeName)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .focused($isNodeFieldFocused)
-                .submitLabel(.done)
-                .onSubmit {
-                    applyNodeSelection(submittedNodeName)
-                }
-
-            if !tempNodeName.isEmpty {
-                Button {
-                    tempNodeName = ""
-                    isNodeFieldFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.tertiary)
-                }
-                .buttonStyle(.plain)
-            }
-
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 12)
-        .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .fill(Color(uiColor: .secondarySystemBackground))
-        )
     }
 
     private var emptyHintView: some View {
@@ -547,6 +522,30 @@ struct SearchNodeFilterSheet: View {
                 }
                 .prefix(7)
         )
+    }
+}
+
+private struct NodeFilterSearchFieldModifier: ViewModifier {
+    @Binding var text: String
+    var isFocused: FocusState<Bool>.Binding
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content
+                .searchable(text: $text, prompt: "搜索节点名称或别名")
+                .searchFocused(isFocused)
+                .searchDictationBehavior(.inline(activation: .onSelect))
+        } else {
+            content
+                .searchable(
+                    text: $text,
+                    placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: "搜索节点名称或别名"
+                )
+                .searchFocused(isFocused)
+                .searchDictationBehavior(.inline(activation: .onSelect))
+        }
     }
 }
 

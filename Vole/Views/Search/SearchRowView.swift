@@ -5,17 +5,11 @@
 //  Created by 杨权 on 11/24/25.
 //
 
-import CryptoKit
 import Kingfisher
 import SwiftSoup
 import SwiftUI
 
 struct SearchRowView: View {
-    private struct HighlightSegment {
-        let text: String
-        let isHighlighted: Bool
-    }
-
     let result: SoV2exHit
     let onTap: () -> Void
 
@@ -193,29 +187,10 @@ struct SearchRowView: View {
                 username: result.source.member
             ), !Task.isCancelled else { return }
 
-            if let avatar = member.getHighestQualityAvatar(),
-                let url = makeAvatarURL(from: avatar)
-            {
-                resolvedAvatarURL = url
-                return
-            }
-
-            guard let memberID = member.id else { return }
-            resolvedAvatarURL = avatarURL(for: memberID)
+            resolvedAvatarURL = member.avatarURL()
         } catch {
             // Keep the standard placeholder when the member lookup fails.
         }
-    }
-
-    private func avatarURL(for memberID: Int) -> URL? {
-        let identifier = String(memberID)
-        let digest = Insecure.MD5.hash(data: Data(identifier.utf8))
-        let hash = digest.map { String(format: "%02x", Int($0)) }.joined()
-        let firstHashSegment = hash.prefix(4)
-        let secondHashSegment = hash.dropFirst(4).prefix(4)
-        let path =
-            "https://cdn.v2ex.com/avatar/\(firstHashSegment)/\(secondHashSegment)/\(identifier)_large.png"
-        return URL(string: path)
     }
 
     private func topicMetric(
@@ -238,7 +213,7 @@ struct SearchRowView: View {
         font: Font,
         defaultColor: Color
     ) -> Text {
-        let segments = highlightSegments(from: html)
+        let segments = HighlightSegmentParser.segments(from: html)
         guard !segments.isEmpty else {
             return Text(fallback).font(font).foregroundColor(defaultColor)
         }
@@ -260,9 +235,43 @@ struct SearchRowView: View {
         return text.foregroundColor(defaultColor)
     }
 
-    private func highlightSegments(from html: String?) -> [HighlightSegment] {
+}
+
+private struct HighlightSegment {
+    let text: String
+    let isHighlighted: Bool
+}
+
+@MainActor
+private enum HighlightSegmentParser {
+    private final class Box: NSObject {
+        let segments: [HighlightSegment]
+
+        init(_ segments: [HighlightSegment]) {
+            self.segments = segments
+        }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 300
+        return cache
+    }()
+
+    static func segments(from html: String?) -> [HighlightSegment] {
         guard let html, !html.isEmpty else { return [] }
 
+        let key = html as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached.segments
+        }
+
+        let segments = parse(html)
+        cache.setObject(Box(segments), forKey: key)
+        return segments
+    }
+
+    private static func parse(_ html: String) -> [HighlightSegment] {
         do {
             let document = try SwiftSoup.parseBodyFragment(html)
             guard let body = document.body() else { return [] }
@@ -283,7 +292,7 @@ struct SearchRowView: View {
         }
     }
 
-    private func collectHighlightSegments(
+    private static func collectHighlightSegments(
         from node: SwiftSoup.Node,
         isHighlighted: Bool,
         segments: inout [HighlightSegment]
@@ -309,7 +318,7 @@ struct SearchRowView: View {
         }
     }
 
-    private func appendSegment(
+    private static func appendSegment(
         _ text: String,
         isHighlighted: Bool,
         segments: inout [HighlightSegment]
@@ -329,7 +338,7 @@ struct SearchRowView: View {
         )
     }
 
-    private func decodeHTMLText(_ html: String) -> String {
+    private static func decodeHTMLText(_ html: String) -> String {
         guard !html.isEmpty else { return "" }
 
         do {

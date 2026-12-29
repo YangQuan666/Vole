@@ -63,15 +63,15 @@ struct SearchView: View {
             .sheet(isPresented: $showProfile) {
                 ProfileView()
             }
-        }
-        .modifier(
-            SearchFieldModifier(
-                text: $searchText,
-                isFocused: $isSearchFocused
+            .modifier(
+                SearchFieldModifier(
+                    text: $searchText,
+                    isFocused: $isSearchFocused
+                )
             )
-        )
-        .onSubmit(of: .search) {
-            handleSubmit(searchText)
+            .onSubmit(of: .search) {
+                handleSubmit(searchText)
+            }
         }
         .onChange(of: searchText) { _, newValue in
             if newValue.trimmingCharacters(

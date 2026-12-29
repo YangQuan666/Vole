@@ -5,7 +5,6 @@
 //  Created by 杨权 on 11/23/25.
 //
 
-import CryptoKit
 import Kingfisher
 import SwiftUI
 
@@ -147,15 +146,15 @@ struct SearchResultView: View {
             Section(header: categoryPickerView, footer: footerView) {
                 categoryControlsRow
 
-                if !isLoading {
-                    if shouldShowErrorState {
-                        errorStateView
-                    } else if shouldShowEmptyState {
-                        emptyStateView
-                            .transition(.opacity)
-                    } else {
-                        renderSearchResults()
-                    }
+                if isLoading {
+                    loadingStateView
+                } else if shouldShowErrorState {
+                    errorStateView
+                } else if shouldShowEmptyState {
+                    emptyStateView
+                        .transition(.opacity)
+                } else {
+                    renderSearchResults()
                 }
             }
         }
@@ -164,12 +163,6 @@ struct SearchResultView: View {
         .background(Color(.systemGroupedBackground))
         .scrollDismissesKeyboard(.immediately)
         .homeLikeListTopInset()
-        .overlay {
-            if isLoading {
-                ProgressView("搜索中…")
-                    .allowsHitTesting(false)
-            }
-        }
         .sheet(isPresented: $isNodeFilterPresented) {
             SearchNodeFilterSheet(
                 nodeName: $filterOptions.nodeName,
@@ -274,6 +267,14 @@ struct SearchResultView: View {
         .textCase(nil)
     }
 
+    private var loadingStateView: some View {
+        ProgressView("搜索中…")
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 48)
+            .listRowSeparator(.hidden)
+            .listRowBackground(Color.clear)
+    }
+
     @ViewBuilder
     private var categoryControlsRow: some View {
         if categorySummaryText != nil || selectedCategory == .topic {
@@ -336,7 +337,8 @@ struct SearchResultView: View {
                 filterControlCard(
                     heading: "时间",
                     value: filterOptions.timeRange.rawValue,
-                    isActive: filterOptions.timeRange != .all
+                    isActive: filterOptions.timeRange != .all,
+                    indicator: "chevron.down"
                 )
             }
             .frame(maxWidth: .infinity)
@@ -351,7 +353,8 @@ struct SearchResultView: View {
                         : topicNodeButtonTitle,
                     isActive: !filterOptions.nodeName.trimmingCharacters(
                         in: .whitespacesAndNewlines
-                    ).isEmpty
+                    ).isEmpty,
+                    indicator: "chevron.right"
                 )
             }
             .buttonStyle(.plain)
@@ -367,7 +370,8 @@ struct SearchResultView: View {
                 filterControlCard(
                     heading: "排序",
                     value: filterOptions.sortType.rawValue,
-                    isActive: filterOptions.sortType != .weight
+                    isActive: filterOptions.sortType != .weight,
+                    indicator: "chevron.down"
                 )
             }
             .frame(maxWidth: .infinity)
@@ -393,14 +397,25 @@ struct SearchResultView: View {
     private func filterControlCard(
         heading: String,
         value: String,
-        isActive: Bool
+        isActive: Bool,
+        indicator: String
     ) -> some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 3) {
-                Text(heading)
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                HStack(spacing: 4) {
+                    if isActive {
+                        Circle()
+                            .fill(Color.accentColor)
+                            .frame(width: 6, height: 6)
+                    }
+
+                    Text(heading)
+                        .font(.caption2)
+                        .foregroundStyle(
+                            isActive ? Color.accentColor : Color.secondary
+                        )
+                        .lineLimit(1)
+                }
 
                 Text(value)
                     .font(.subheadline.weight(.semibold))
@@ -411,9 +426,9 @@ struct SearchResultView: View {
 
             Spacer(minLength: 0)
 
-            Image(systemName: "chevron.down")
+            Image(systemName: indicator)
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(isActive ? Color.accentColor : Color.secondary)
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -422,13 +437,18 @@ struct SearchResultView: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .fill(
                     isActive
-                        ? Color.accentColor.opacity(0.09)
+                        ? Color.accentColor.opacity(0.12)
                         : Color(.secondarySystemGroupedBackground)
                 )
         )
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
+                .stroke(
+                    isActive
+                        ? Color.accentColor.opacity(0.3)
+                        : Color.primary.opacity(0.06),
+                    lineWidth: isActive ? 1 : 0.5
+                )
         }
         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
@@ -455,14 +475,10 @@ struct SearchResultView: View {
                     }
                     .font(.footnote)
                 }
-            } else if let total = pagingState.totalResults, !results.isEmpty {
-                if pagingState.currentOffset >= total {
-                    footerText("已加载全部 \(visibleTopicResults.count.formattedCount) 条结果")
-                } else if !visibleTopicResults.isEmpty {
-                    footerText(
-                        "上滑加载更多 (共 \(total.formattedCount) 条，已展示 \(visibleTopicResults.count.formattedCount) 条)"
-                    )
-                }
+            } else if let total = pagingState.totalResults, !results.isEmpty,
+                pagingState.currentOffset >= total
+            {
+                footerText("已加载全部 \(visibleTopicResults.count.formattedCount) 条结果")
             }
         }
     }
@@ -522,7 +538,7 @@ struct SearchResultView: View {
     }
 
     private var emptyStateDescription: String {
-        "尝试更换关键词，或者确认\n拼写是否正确"
+        "尝试更换关键词，或者确认拼写是否正确"
     }
 
     private var errorStateView: some View {
@@ -788,31 +804,7 @@ private struct SearchMemberRowView: View {
     let member: Member
 
     private var avatarURL: URL? {
-        if let avatarPath = member.getHighestQualityAvatar() {
-            if avatarPath.hasPrefix("//") {
-                return URL(string: "https:\(avatarPath)")
-            }
-
-            if let url = URL(string: avatarPath), url.scheme != nil {
-                return url
-            }
-
-            if let url = SiteConfiguration.makeSiteURL(from: avatarPath) {
-                return url
-            }
-        }
-
-        guard let memberID = member.id else { return nil }
-
-        let identifier = String(memberID)
-        let digest = Insecure.MD5.hash(data: Data(identifier.utf8))
-        let hash = digest.map { String(format: "%02x", Int($0)) }.joined()
-        let firstHashSegment = hash.prefix(4)
-        let secondHashSegment = hash.dropFirst(4).prefix(4)
-        let avatarPath =
-            "avatar/\(firstHashSegment)/\(secondHashSegment)/\(identifier)_large.png"
-
-        return URL(string: "https://cdn.v2ex.com/\(avatarPath)")
+        member.avatarURL()
     }
 
     private var subtitle: String? {

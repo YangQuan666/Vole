@@ -5,6 +5,7 @@
 //  Created by 杨权 on 5/26/25.
 //
 
+import CryptoKit
 import Foundation
 
 public struct Member: Identifiable, Decodable, Encodable, Hashable, Sendable {
@@ -78,5 +79,34 @@ public struct Member: Identifiable, Decodable, Encodable, Hashable, Sendable {
         }
         // 如果都没有有效的头像，返回 nil
         return nil
+    }
+
+    /// 根据头像字段或会员 ID 计算完整头像地址。
+    func avatarURL() -> URL? {
+        if let avatarPath = getHighestQualityAvatar() {
+            if avatarPath.hasPrefix("//") {
+                return URL(string: "https:\(avatarPath)")
+            }
+
+            if let url = URL(string: avatarPath), url.scheme != nil {
+                return url
+            }
+
+            if let url = SiteConfiguration.makeSiteURL(from: avatarPath) {
+                return url
+            }
+        }
+
+        guard let memberID = id else { return nil }
+
+        let identifier = String(memberID)
+        let digest = Insecure.MD5.hash(data: Data(identifier.utf8))
+        let hash = digest.map { String(format: "%02x", Int($0)) }.joined()
+        let firstHashSegment = hash.prefix(4)
+        let secondHashSegment = hash.dropFirst(4).prefix(4)
+        let avatarPath =
+            "avatar/\(firstHashSegment)/\(secondHashSegment)/\(identifier)_large.png"
+
+        return URL(string: "https://cdn.v2ex.com/\(avatarPath)")
     }
 }
