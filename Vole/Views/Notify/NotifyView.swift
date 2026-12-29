@@ -115,9 +115,11 @@ struct NotifyView: View {
         }
 
         return groupOrder.map { group in
-            NotificationSection(
+            let notifications = groups[group] ?? []
+            return NotificationSection(
                 group: group,
-                notifications: groups[group] ?? []
+                notifications: notifications,
+                unreadCount: notifications.filter { !notifyManager.isRead($0.id) }.count
             )
         }
     }
@@ -139,38 +141,31 @@ struct NotifyView: View {
         // 使用 List 承载通知卡片，行内的 swipeActions 才能生效。
         List {
             ForEach(notificationSections) { section in
-                Text(section.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                    .listRowInsets(
-                        EdgeInsets(
-                            top: 14,
-                            leading: 16,
-                            bottom: 4,
-                            trailing: 16
-                        )
-                    )
-                    .listRowSeparator(.hidden)
-                    .listRowBackground(Color.clear)
-
-                ForEach(section.notifications, id: \.id) { item in
-                    NotifyRowView(item: item) { topicId in
-                        navManager.notifyPath.append(Route.topicId(topicId))
-                    }
-                    .notificationListRow()
-                    .onAppear {
-                        if notificationFilter == .all,
-                            item.id == notifyManager.notifications.last?.id
-                        {
-                            Task {
-                                await notifyManager.loadNextPage()
+                Section {
+                    ForEach(section.notifications, id: \.id) { item in
+                        NotifyRowView(item: item) { topicId in
+                            navManager.notifyPath.append(Route.topicId(topicId))
+                        }
+                        .notificationListRow()
+                        .onAppear {
+                            if notificationFilter == .all,
+                                item.id == notifyManager.notifications.last?.id
+                            {
+                                Task {
+                                    await notifyManager.loadNextPage()
+                                }
                             }
                         }
                     }
+                } header: {
+                    Text(sectionHeaderTitle(section))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .textCase(nil)
                 }
             }
 
-            if !filteredNotifications.isEmpty {
+            if !filteredNotifications.isEmpty && showsFooter {
                 footerView
                     .notificationListRow()
             }
@@ -182,7 +177,7 @@ struct NotifyView: View {
         .overlay {
             listStateOverlay
         }
-        .safeAreaInset(edge: .top, spacing: 8) {
+        .overlay(alignment: .top) {
             if notifyManager.hasPendingRefresh {
                 pendingRefreshBanner
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -206,18 +201,21 @@ struct NotifyView: View {
     }
 
     private var loadingStateView: some View {
-        VStack(spacing: 12) {
+        ContentUnavailableView {
             ProgressView()
                 .controlSize(.large)
+        } description: {
             Text("正在同步通知…")
-                .font(.headline)
             Text("稍等一下，最新互动马上出现")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(.systemGroupedBackground))
         .allowsHitTesting(false)
+    }
+
+    private func sectionHeaderTitle(_ section: NotificationSection) -> String {
+        guard notificationFilter == .all, section.unreadCount > 0 else {
+            return section.title
+        }
+        return "\(section.title) · \(section.unreadCount) 条未读"
     }
 
     private var emptyStateView: some View {
@@ -263,30 +261,44 @@ struct NotifyView: View {
         .disabled(notifyManager.isLoading)
     }
 
+    private var showsFooter: Bool {
+        if notificationFilter == .all {
+            if notifyManager.hasNextPage {
+                return notifyManager.isLoading
+            }
+            return notifyManager.totalCount > 0
+        }
+        return notifyManager.totalCount > 0
+    }
+
     @ViewBuilder
     private var footerView: some View {
-        if notifyManager.hasNextPage {
-            if notificationFilter == .all {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text("正在加载更多通知…")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
+        if notificationFilter == .all {
+            if notifyManager.hasNextPage {
+                if notifyManager.isLoading {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                        Text("正在加载更多通知…")
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.vertical, 12)
                 }
-                .frame(maxWidth: .infinity, alignment: .center)
-                .padding(.vertical, 12)
-            } else {
-                loadMoreButton
+            } else if notifyManager.totalCount > 0 {
+                Text("已加载全部 \(notifyManager.totalCount) 条通知")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 12)
             }
+        } else if notifyManager.hasNextPage {
+            loadMoreButton
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 12)
         } else if notifyManager.totalCount > 0 {
-            Text(
-                notificationFilter == .all
-                    ? "已加载全部 \(notifyManager.totalCount) 条通知"
-                    : "已显示全部未读通知"
-            )
+            Text("已显示全部未读通知")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .center)
@@ -352,6 +364,7 @@ private enum NotificationFilter: String {
 private struct NotificationSection: Identifiable {
     let group: NotificationTimeGroup
     let notifications: [Notification]
+    let unreadCount: Int
 
     var id: NotificationTimeGroup { group }
     var title: String { group.title }

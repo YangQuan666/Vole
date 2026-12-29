@@ -15,7 +15,7 @@ struct NotifyRowView: View {
     @ObservedObject private var notifyManager = NotifyManager.shared
 
     private var parsedNotification: ParsedNotification? {
-        parseNotificationHTML(item)
+        ParsedNotificationCache.parsed(for: item)
     }
 
     private var isRead: Bool {
@@ -45,15 +45,43 @@ struct NotifyRowView: View {
         }
     }
 
+    private var timeText: String? {
+        guard let created = item.created else { return nil }
+        let date = Date(timeIntervalSince1970: TimeInterval(created))
+        let calendar = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if calendar.isDateInToday(date) {
+            return time
+        }
+        if calendar.isDateInYesterday(date) {
+            return "昨天 \(time)"
+        }
+        if calendar.isDate(date, equalTo: Date(), toGranularity: .year) {
+            return date.formatted(.dateTime.month().day())
+        }
+        return date.formatted(.dateTime.year().month().day())
+    }
+
     private func notificationCard(_ parsed: ParsedNotification) -> some View {
         HStack(alignment: .top, spacing: 12) {
             notificationIcon(parsed)
 
             VStack(alignment: .leading, spacing: 8) {
-                Text(parsed.displayTitle)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(parsed.displayTitle)
+                        .font(.subheadline.weight(isRead ? .medium : .semibold))
+                        .foregroundStyle(isRead ? .secondary : .primary)
+                        .lineLimit(2)
+
+                    Spacer(minLength: 4)
+
+                    if let timeText {
+                        Text(timeText)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize()
+                    }
+                }
 
                 HStack(spacing: 8) {
                     if parsed.topicTitle?.isEmpty == false {
@@ -66,7 +94,7 @@ struct NotifyRowView: View {
                 if let payload = parsed.payload, !payload.isEmpty {
                     Text(payload)
                         .font(.subheadline)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(isRead ? .secondary : .primary)
                         .lineLimit(4)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
@@ -80,10 +108,24 @@ struct NotifyRowView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(.secondarySystemBackground))
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(Color(.secondarySystemBackground))
+                .overlay {
+                    if !isRead {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.06))
+                    }
+                }
+        }
         .overlay(
             RoundedRectangle(cornerRadius: 18, style: .continuous)
-                .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                .stroke(
+                    isRead
+                        ? Color.primary.opacity(0.06)
+                        : Color.accentColor.opacity(0.22),
+                    lineWidth: 1
+                )
         )
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -129,7 +171,7 @@ struct NotifyRowView: View {
             if !isRead {
                 Circle()
                     .fill(Color.accentColor)
-                    .frame(width: 9, height: 9)
+                    .frame(width: 10, height: 10)
                     .overlay {
                         Circle()
                             .stroke(
@@ -142,7 +184,7 @@ struct NotifyRowView: View {
         }
     }
 
-    private func parseNotificationHTML(_ item: Notification) -> ParsedNotification? {
+    fileprivate static func parseNotificationHTML(_ item: Notification) -> ParsedNotification? {
         do {
             let doc = try SwiftSoup.parse(item.text ?? "")
 
@@ -184,6 +226,35 @@ struct NotifyRowView: View {
             print("HTML 解析失败: \(error)")
             return nil
         }
+    }
+}
+
+@MainActor
+private enum ParsedNotificationCache {
+    private final class Box: NSObject {
+        let value: ParsedNotification
+
+        init(_ value: ParsedNotification) {
+            self.value = value
+        }
+    }
+
+    private static let cache: NSCache<NSString, Box> = {
+        let cache = NSCache<NSString, Box>()
+        cache.countLimit = 500
+        return cache
+    }()
+
+    static func parsed(for item: Notification) -> ParsedNotification? {
+        let key = "\(item.id)-\(item.text?.hashValue ?? 0)-\(item.payload?.hashValue ?? 0)" as NSString
+        if let cached = cache.object(forKey: key) {
+            return cached.value
+        }
+        guard let parsed = NotifyRowView.parseNotificationHTML(item) else {
+            return nil
+        }
+        cache.setObject(Box(parsed), forKey: key)
+        return parsed
     }
 }
 
@@ -269,8 +340,10 @@ enum NotificationKind: Equatable {
             .orange
         case .reply:
             .blue
-        case .favorite, .tip:
-            .yellow
+        case .favorite:
+            .brown
+        case .tip:
+            .green
         case .thanks:
             .red
         case .notice:
