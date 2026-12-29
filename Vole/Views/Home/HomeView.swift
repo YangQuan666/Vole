@@ -29,6 +29,7 @@ struct HomeView: View {
 
         NavigationStack(path: $navManager.homePath) {
             HomeFeedPage(
+                feed: feed,
                 collections: collectionManager.collections,
                 rows: feed == .latest ? latestTopics.rows : rowsByFeed[feed],
                 isLoading: feed == .latest
@@ -305,12 +306,21 @@ struct HomeFeedPicker: View {
     let feeds: [HomeFeed]
 
     var body: some View {
-        Picker("category", selection: $selection) {
-            ForEach(feeds) { feed in
-                Text(feed.title).tag(feed)
+        if feeds.count > 3 {
+            Picker("category", selection: $selection) {
+                ForEach(feeds) { feed in
+                    Text(feed.title).tag(feed)
+                }
             }
+            .pickerStyle(.menu)
+        } else {
+            Picker("category", selection: $selection) {
+                ForEach(feeds) { feed in
+                    Text(feed.title).tag(feed)
+                }
+            }
+            .pickerStyle(.segmented)
         }
-        .pickerStyle(.segmented)
     }
 }
 
@@ -347,6 +357,7 @@ private struct HomeNodeCollectionBar: View {
 }
 
 private struct HomeFeedPage: View {
+    let feed: HomeFeed
     let collections: [NodeCollection]
     let rows: [TopicFeedItem]?
     let isLoading: Bool
@@ -360,6 +371,7 @@ private struct HomeFeedPage: View {
     let onSelectTopic: (Topic) -> Void
 
     @ObservedObject private var blockManager = BlockManager.shared
+    @State private var scrollPosition = ScrollPosition(edge: .top)
 
     private var showsLoadingState: Bool {
         guard let rows else { return true }
@@ -380,6 +392,10 @@ private struct HomeFeedPage: View {
         .scrollContentBackground(.hidden)
         .background(Color(.systemGroupedBackground))
         .homeLikeListTopInset()
+        .scrollPosition($scrollPosition)
+        .onChange(of: feed) { _, _ in
+            scrollPosition.scrollTo(edge: .top)
+        }
         .refreshable {
             await onLoad()
         }

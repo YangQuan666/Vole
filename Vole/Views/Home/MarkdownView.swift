@@ -565,11 +565,12 @@ struct MarkdownLinkPreviewCard: View {
     let url: URL
     let title: String?
     var onNavigate: ((Route) -> Void)? = nil
+    var compact: Bool = false
 
     @Environment(\.openURL) private var openURL
     @State private var preview: MarkdownLinkPreviewData?
     private static let previewImageHeight: CGFloat = 160
-    private let cardShape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+    private let cardShape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
     private var destination: VoleMarkdownLinkDestination {
         VoleMarkdownLinkDestination(url: url)
@@ -579,27 +580,18 @@ struct MarkdownLinkPreviewCard: View {
         Button {
             openDestination()
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                previewImage
-                    .allowsHitTesting(false)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(displayTitle)
-                        .font(.headline)
-                        .foregroundStyle(.primary)
-                        .lineLimit(2, reservesSpace: true)
-                        .truncationMode(.tail)
-                        .multilineTextAlignment(.leading)
-
-                    linkMetadata
+            Group {
+                if compact {
+                    compactContent
+                } else {
+                    fullContent
                 }
-                .padding(14)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(Color(.secondarySystemBackground), in: cardShape)
+            .background(Color(.tertiarySystemFill), in: cardShape)
             .overlay {
                 cardShape
-                    .stroke(Color.primary.opacity(0.08), lineWidth: 1)
+                    .stroke(Color.primary.opacity(0.06), lineWidth: 0.5)
                     .allowsHitTesting(false)
             }
             .clipShape(cardShape)
@@ -611,7 +603,77 @@ struct MarkdownLinkPreviewCard: View {
         }
     }
 
-    private var linkMetadata: some View {
+    private var fullContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            previewImage
+                .allowsHitTesting(false)
+
+            VStack(alignment: .leading, spacing: 8) {
+                Text(displayTitle)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .lineLimit(2, reservesSpace: true)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+
+                linkMetadata(font: .subheadline)
+            }
+            .padding(14)
+        }
+    }
+
+    private var compactContent: some View {
+        HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(displayTitle)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+                    .truncationMode(.tail)
+                    .multilineTextAlignment(.leading)
+
+                linkMetadata(font: .caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            compactThumbnail
+                .allowsHitTesting(false)
+        }
+        .padding(10)
+    }
+
+    private var compactThumbnail: some View {
+        LinearGradient(
+            colors: [Color.accentColor.opacity(0.20), Color.accentColor.opacity(0.08)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+        .frame(width: 64, height: 64)
+        .overlay {
+            if let image = preview?.image {
+                if preview?.isIcon == true {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 24, height: 24)
+                } else {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 64, height: 64)
+                        .clipped()
+                }
+            } else {
+                Image(systemName: "link")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .accessibilityHidden(true)
+    }
+
+    private func linkMetadata(font: Font) -> some View {
         let destination = self.destination
 
         return HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -632,7 +694,7 @@ struct MarkdownLinkPreviewCard: View {
                 .foregroundStyle(.tertiary)
                 .accessibilityHidden(true)
         }
-        .font(.subheadline)
+        .font(font)
         .foregroundStyle(.secondary)
         .lineLimit(1, reservesSpace: true)
     }
